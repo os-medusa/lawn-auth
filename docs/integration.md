@@ -90,3 +90,39 @@ cancellation, and handoff. The greeter's IPC connection belongs to its
 managed environment; no assumption is made about the number or kind of
 prompts. The existing compositor backend already handles that conversation.
 Stage 1 does not open the socket or implement a second PAM/greetd client.
+
+## Missing compositor-side functionality (inventory only)
+
+The following gaps were confirmed against the pinned compositor above.
+This is a checklist for later agreement, not an IPC specification or request
+to change other repositories. Development in this repository can continue
+independently with the isolated UI.
+
+- [ ] A dedicated, supervised external Auth presentation role for Login and
+  Lock. `attach_native_auth` owns the current native path; `listen_and_start`
+  intentionally does not open normal application listeners in Login.
+- [ ] A protected, host-owned surface lifecycle and input/focus route across
+  output layout, resize, scale, hotplug, and the first physically presented
+  protected frame. Retain the existing `SessionController` gates and shield.
+- [ ] Native owner delivery of public display state (clock, prompt, error,
+  waiting, account/session labels, active selection, keyboard layout) and
+  validation of non-secret navigation requests. The UI does not resolve
+  system identities or execute session entries.
+- [ ] An independently reviewed credential conversation/editor boundary
+  preserving the native greetd/PAM owner, cancellation and secure handling
+  of all prompt types. No active editor or credential collection exists in
+  this repository yet.
+- [ ] Shared wallpaper/appearance and frame handover: the scene and its
+  textures stay compositor-owned; the Auth view is transparent. Per-user
+  appearance before login requires the separately agreed shared source.
+- [ ] UI-child exit/replacement must preserve the shield and existing
+  authentication owner; cancel stale pending UI work and re-present safely.
+  Distinguish this from compositor worker replacement: the reviewed
+  `src/bin/lawn-session.rs` reaps the old worker before recovery and
+  `src/core/session_runtime.rs` initializes recovery Locked. Greeter loss is
+  a separate lifecycle. Require isolated VM/hardware validation of these
+  behaviors before enabling either production mode.
+
+The app-local navigation event and display revision used in UI tests are not
+an approved wire format, lease, or security token. There is no external
+publisher, listener, or transport, and the host may reject any request.

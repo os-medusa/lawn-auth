@@ -57,6 +57,17 @@ pub enum Picker {
     Sessions,
 }
 
+/// App-local, non-secret presentation requests. They do not authenticate,
+/// launch a session, or identify an OS account; a host can reject every one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Navigation {
+    Reveal,
+    ReturnToClock,
+    Open(Picker),
+    Choose { picker: Picker, index: usize },
+    Back,
+}
+
 /// Only bounded, visible choices in the current host snapshot. An index is
 /// presentation metadata, never a system account/session identifier or command.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,6 +149,37 @@ impl Presentation {
             Picker::Accounts => self.accounts.is_available(),
             Picker::Sessions => self.sessions.is_available(),
         })
+    }
+
+    pub fn allows_navigation(&self, action: Navigation) -> bool {
+        if self.screen == Screen::Clock {
+            return action == Navigation::Reveal;
+        }
+        if !matches!(self.phase, DisplayPhase::Prompt | DisplayPhase::Declined) {
+            return false;
+        }
+        match action {
+            Navigation::Reveal => false,
+            Navigation::ReturnToClock => self.picker().is_none(),
+            Navigation::Back => self.picker().is_some(),
+            Navigation::Open(picker) => {
+                self.mode == Mode::Login
+                    && self.picker().is_none()
+                    && match picker {
+                        Picker::Accounts => self.accounts.is_available(),
+                        Picker::Sessions => self.sessions.is_available(),
+                    }
+            }
+            Navigation::Choose { picker, index } => {
+                self.picker() == Some(picker)
+                    && match picker {
+                        Picker::Accounts => self.accounts.labels(),
+                        Picker::Sessions => self.sessions.labels(),
+                    }
+                    .get(index)
+                    .is_some_and(|label| !label.trim().is_empty())
+            }
+        }
     }
 
     /// Normalize only visible labels, never transport identifiers or secrets.
@@ -354,5 +396,68 @@ mod tests {
         assert!(p.shows_field());
         p.mode = Mode::Lock;
         assert_eq!(p.bounded().picker(), None);
+    }
+    #[test]
+    fn navigation_rejects_inapplicable_and_invalid_requests() {
+        let mut p = Presentation {
+            mode: Mode::Login,
+            screen: Screen::Authentication,
+            phase: DisplayPhase::Prompt,
+            display_name: "Test User".into(),
+            initials: "TU".into(),
+            date: "".into(),
+            time: "".into(),
+            accounts: ChoiceList::new(vec!["Test User".into(), "".into()], Some(0)),
+            sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
+            picker: None,
+            keyboard_label: None,
+        };
+        assert!(p.allows_navigation(Navigation::Open(Picker::Accounts)));
+        assert!(p.allows_navigation(Navigation::Open(Picker::Sessions)));
+        assert!(!p.allows_navigation(Navigation::Back));
+        assert!(!p.allows_navigation(Navigation::Choose {
+            picker: Picker::Sessions,
+            index: 1
+        }));
+        p.picker = Some(Picker::Accounts);
+        assert!(p.allows_navigation(Navigation::Back));
+        assert!(!p.allows_navigation(Navigation::ReturnToClock));
+        assert!(!p.allows_navigation(Navigation::Choose {
+            picker: Picker::Accounts,
+            index: 1
+        }));
+        assert!(!p.allows_navigation(Navigation::Choose {
+            picker: Picker::Accounts,
+            index: usize::MAX
+        }));
+        assert!(!p.allows_navigation(Navigation::Choose {
+            picker: Picker::Sessions,
+            index: 0
+        }));
+        assert!(p.allows_navigation(Navigation::Choose {
+            picker: Picker::Accounts,
+            index: 0
+        }));
+        for phase in [
+            DisplayPhase::Waiting,
+            DisplayPhase::Verifying,
+            DisplayPhase::HandoffPending,
+            DisplayPhase::Disconnected,
+        ] {
+            p.phase = phase;
+            assert!(!p.allows_navigation(Navigation::Back));
+            assert!(!p.allows_navigation(Navigation::Choose {
+                picker: Picker::Accounts,
+                index: 0
+            }));
+        }
+        p.phase = DisplayPhase::Prompt;
+        p.mode = Mode::Lock;
+        assert!(!p.allows_navigation(Navigation::Open(Picker::Accounts)));
+        assert!(!p.allows_navigation(Navigation::Open(Picker::Sessions)));
+        assert!(p.allows_navigation(Navigation::ReturnToClock));
+        p.screen = Screen::Clock;
+        assert!(p.allows_navigation(Navigation::Reveal));
+        assert!(!p.allows_navigation(Navigation::Back));
     }
 }

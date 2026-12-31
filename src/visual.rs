@@ -390,3 +390,256 @@ fn capture_ui() {
         }
     }
 }
+
+/// Exercise actual GPUI event dispatch and a synthetic host subscriber;
+/// production binaries contain neither this host nor active auth inputs.
+#[test]
+#[ignore = "requires native GPUI headless renderer and Vulkan adapter"]
+fn navigation_ui() {
+    use crate::{model::Navigation, view::NavigationRequest};
+    use gpui::{
+        InputEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+        MouseUpEvent, point,
+    };
+
+    let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
+    std::fs::create_dir_all(&root).unwrap();
+    for mode in [Mode::Login, Mode::Lock] {
+        let mut app = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        app.update(|cx| {
+            lawn_toolkit::ui::init(cx);
+            let mut theme = Theme::dark();
+            theme.font_family = "Noto Sans".into();
+            Theme::set_current(theme, cx);
+        });
+        let mut snapshot = sample(mode, DisplayPhase::Prompt);
+        snapshot.screen = Screen::Clock;
+        let initial = snapshot.clone();
+        let fixture_view = Rc::new(RefCell::new(None::<Entity<AuthView>>));
+        let captured = fixture_view.clone();
+        let handle = app
+            .open_window(size(px(880.), px(620.)), move |w, cx| {
+                let view = cx.new(|cx| AuthView::new(initial, w, cx).with_navigation(w, cx));
+                captured.replace(Some(view.clone()));
+                let fixture = cx.new(|_| Fixture { view });
+                cx.new(|cx| lawn_toolkit::components::Root::new(fixture, w, cx))
+            })
+            .unwrap();
+        app.simulate_window_scale_factor_change(handle.into(), 1.);
+        let view = fixture_view.borrow().as_ref().unwrap().clone();
+        let requests = Rc::new(RefCell::new(Vec::<NavigationRequest>::new()));
+        let incoming = requests.clone();
+        let _sub = app.update(|cx| {
+            cx.subscribe(&view, move |_, event, _| incoming.borrow_mut().push(*event))
+        });
+        let draw = |app: &mut HeadlessAppContext| {
+            app.run_until_parked();
+            for _ in 0..2 {
+                app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                    .unwrap();
+                app.run_until_parked();
+            }
+        };
+        let key = |app: &mut HeadlessAppContext, key: &'static str| {
+            app.update_window(handle.into(), |_, w, cx| {
+                let keystroke = Keystroke::parse(key).unwrap();
+                w.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+            })
+            .unwrap();
+            draw(app);
+        };
+        let click = |app: &mut HeadlessAppContext, x: f32, y: f32| {
+            let p = point(px(x), px(y));
+            app.update_window(handle.into(), |_, w, cx| {
+                w.dispatch_event(
+                    MouseDownEvent {
+                        position: p,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                w.dispatch_event(
+                    MouseUpEvent {
+                        position: p,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            draw(app);
+        };
+        let apply = |app: &mut HeadlessAppContext,
+                     snapshot: &mut Presentation,
+                     expected: Navigation| {
+            let got = std::mem::take(&mut *requests.borrow_mut());
+            assert_eq!(
+                got.len(),
+                1,
+                "expected exactly one intent {expected:?}; got {got:?}"
+            );
+            assert_eq!(got[0].action, expected);
+            app.update(|cx| {
+                assert_eq!(got[0].revision, view.read(cx).revision());
+                assert_eq!(
+                    view.read(cx).presentation(),
+                    &snapshot.clone().bounded(),
+                    "UI must not change authoritative snapshot"
+                );
+            });
+            match expected {
+                Navigation::Reveal => snapshot.screen = Screen::Authentication,
+                Navigation::ReturnToClock => snapshot.screen = Screen::Clock,
+                Navigation::Open(picker) => snapshot.picker = Some(picker),
+                Navigation::Back => snapshot.picker = None,
+                Navigation::Choose { picker, index } => {
+                    match picker {
+                        Picker::Accounts => {
+                            snapshot.accounts =
+                                ChoiceList::new(snapshot.accounts.labels().to_vec(), Some(index));
+                            snapshot.display_name =
+                                snapshot.accounts.selected_label().unwrap().into();
+                            snapshot.initials = "SR".into();
+                        }
+                        Picker::Sessions => {
+                            snapshot.sessions =
+                                ChoiceList::new(snapshot.sessions.labels().to_vec(), Some(index))
+                        }
+                    }
+                    snapshot.picker = None;
+                }
+            }
+            app.update(|cx| {
+                assert!(view.update(cx, |view, cx| {
+                    view.update_presentation(snapshot.clone(), cx)
+                }))
+            });
+            draw(app);
+        };
+
+        draw(&mut app);
+        // The held key is ignored. A new reveal is a non-secret request.
+        app.update_window(handle.into(), |_, w, cx| {
+            w.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse("space").unwrap(),
+                    is_held: true,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        draw(&mut app);
+        assert!(requests.borrow().is_empty());
+        if mode == Mode::Login {
+            key(&mut app, "space");
+        } else {
+            click(&mut app, 440., 310.);
+        }
+        apply(&mut app, &mut snapshot, Navigation::Reveal);
+        // Stale events from an earlier painted snapshot must be ignored.
+        app.update(|cx| {
+            view.update(cx, |v, cx| {
+                let stale = v.revision().wrapping_sub(1);
+                v.request_navigation(Navigation::ReturnToClock, stale, cx);
+            })
+        });
+        draw(&mut app);
+        assert!(requests.borrow().is_empty());
+        app.capture_screenshot(handle.into())
+            .unwrap()
+            .save(root.join(format!("navigation-{mode:?}-revealed.png")))
+            .unwrap();
+        if mode == Mode::Login {
+            // Traverse the first two Toolkit buttons using real keyboard input.
+            key(&mut app, "tab");
+            key(&mut app, "enter");
+            apply(&mut app, &mut snapshot, Navigation::Open(Picker::Sessions));
+            // Session list row 2: pointer activation of the Toolkit button.
+            click(&mut app, 440., 306.);
+            apply(
+                &mut app,
+                &mut snapshot,
+                Navigation::Choose {
+                    picker: Picker::Sessions,
+                    index: 1,
+                },
+            );
+            assert_eq!(snapshot.sessions.selected_label(), Some("Plasma (Wayland)"));
+            key(&mut app, "tab");
+            key(&mut app, "tab");
+            key(&mut app, "enter");
+            apply(&mut app, &mut snapshot, Navigation::Open(Picker::Accounts));
+            app.capture_screenshot(handle.into())
+                .unwrap()
+                .save(root.join("navigation-login-users.png"))
+                .unwrap();
+            key(&mut app, "escape");
+            apply(&mut app, &mut snapshot, Navigation::Back);
+
+            key(&mut app, "tab");
+            key(&mut app, "tab");
+            key(&mut app, "enter");
+            apply(&mut app, &mut snapshot, Navigation::Open(Picker::Accounts));
+            key(&mut app, "tab");
+            key(&mut app, "tab");
+            key(&mut app, "enter");
+            apply(
+                &mut app,
+                &mut snapshot,
+                Navigation::Choose {
+                    picker: Picker::Accounts,
+                    index: 1,
+                },
+            );
+            assert_eq!(snapshot.display_name, "Sam Rivera");
+            app.capture_screenshot(handle.into())
+                .unwrap()
+                .save(root.join("navigation-login-selected.png"))
+                .unwrap();
+        }
+        // Host can replace the display with a busy state; navigation is then
+        // rejected, without any simulated authentication result.
+        snapshot.phase = DisplayPhase::Verifying;
+        app.update(|cx| {
+            assert!(view.update(cx, |v, cx| v.update_presentation(snapshot.clone(), cx)))
+        });
+        draw(&mut app);
+        key(&mut app, "escape");
+        assert!(requests.borrow().is_empty());
+        snapshot.phase = DisplayPhase::Prompt;
+        app.update(|cx| {
+            assert!(view.update(cx, |v, cx| v.update_presentation(snapshot.clone(), cx)))
+        });
+        draw(&mut app);
+        key(&mut app, "escape");
+        apply(&mut app, &mut snapshot, Navigation::ReturnToClock);
+        assert_eq!(snapshot.screen, Screen::Clock);
+        app.capture_screenshot(handle.into())
+            .unwrap()
+            .save(root.join(format!("navigation-{mode:?}-clock.png")))
+            .unwrap();
+    }
+}

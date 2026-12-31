@@ -1,51 +1,99 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared Toolkit presentation. The root is transparent: its host owns the
 //! background and secure surface. No view can create an authority or send
-//! an authentication response. An editor remains disabled until an approved
-//! secure presentation/credential contract is integrated.
+//! an authentication response. No credential editor is mounted until an
+//! approved secure presentation/credential contract is integrated.
 
-use crate::model::{DisplayPhase, Layout, Mode, Picker, Presentation, Screen};
+use crate::model::{DisplayPhase, Layout, Mode, Navigation, Picker, Presentation, Screen};
 use gpui::{
-    AppContext, Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
+    AnyElement, Context, EventEmitter, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    Window, div, prelude::*, px, svg,
 };
 use lawn_toolkit::{
     base::i18n::tr,
     ui::{
         avatar::avatar,
         base_theme::tokens,
-        controls::button_with_state,
+        controls::{Button, button_with_state},
         header_glyph::embedded_glyph,
-        input::{FieldFrame, InputMode, InputState},
         scroll_view::ScrollView,
     },
 };
 
 pub struct AuthView {
     presentation: Presentation,
-    field: Option<Entity<FieldFrame<InputMode>>>,
     scroll: ScrollView,
+    navigation_focus: Option<FocusHandle>,
+    revision: u64,
+    restore_focus: bool,
 }
+
+/// App-local event from the visible snapshot, not an external wire protocol.
+/// The host decides whether to update presentation; no auth action exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NavigationRequest {
+    pub action: Navigation,
+    pub revision: u64,
+}
+impl EventEmitter<NavigationRequest> for AuthView {}
 
 impl AuthView {
     pub fn new(presentation: Presentation, _: &mut Window, _: &mut Context<Self>) -> Self {
         Self {
             presentation: presentation.bounded(),
-            field: None,
             scroll: ScrollView::new(),
+            navigation_focus: None,
+            revision: 0,
+            restore_focus: false,
         }
     }
 
-    fn mount_field(window: &mut Window, cx: &mut Context<Self>) -> Entity<FieldFrame<InputMode>> {
-        // An empty, permanently disabled Toolkit editor is paint-only here.
-        // A production secure editor must be separately reviewed.
-        let editor = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(tr("Password"))
-                .masked(true);
-            input.set_disabled(true, cx);
-            input
-        });
-        cx.new(|cx| FieldFrame::input(&editor, tr("Password"), cx))
+    /// Explicitly mount non-secret navigation for a presentation host.
+    /// The default view remains passive. This does not mount an editor.
+    /// Use Toolkit Root (or the future reviewed embedded focus owner)
+    /// for normal Tab traversal.
+    pub fn with_navigation(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle().tab_stop(false);
+        focus.focus(window, cx);
+        self.navigation_focus = Some(focus);
+        self
+    }
+
+    pub fn presentation(&self) -> &Presentation {
+        &self.presentation
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn can_navigate(&self, action: Navigation) -> bool {
+        self.navigation_focus.is_some() && self.presentation.allows_navigation(action)
+    }
+
+    pub(crate) fn request_navigation(
+        &self,
+        action: Navigation,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if revision == self.revision && self.can_navigate(action) {
+            cx.emit(NavigationRequest { action, revision });
+        }
+    }
+
+    fn navigation_button(
+        &self,
+        id: &'static str,
+        label: String,
+        action: Navigation,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let revision = self.revision;
+        button_with_state(id, label, !self.can_navigate(action), window, cx).on_click(
+            cx.listener(move |view, _, _, cx| view.request_navigation(action, revision, cx)),
+        )
     }
 
     /// Update display-only state. Mode is selected when the host mounts the
@@ -56,15 +104,16 @@ impl AuthView {
         }
         let next = next.bounded();
         if self.presentation != next {
-            if self.presentation.screen != next.screen
-                || self.presentation.picker() != next.picker()
-            {
+            let structure_changed = self.presentation.screen != next.screen
+                || self.presentation.picker() != next.picker();
+            if structure_changed {
                 self.scroll = ScrollView::new();
             }
-            if !next.shows_field() {
-                self.field = None;
+            if structure_changed || self.presentation.phase != next.phase {
+                self.restore_focus = self.navigation_focus.is_some();
             }
             self.presentation = next;
+            self.revision = self.revision.wrapping_add(1);
             cx.notify();
         }
         true
@@ -92,6 +141,57 @@ impl AuthView {
 
 impl Render for AuthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let revision = self.revision;
+        let focus = self.navigation_focus.clone();
+        if std::mem::take(&mut self.restore_focus) {
+            if let Some(focus) = &focus {
+                focus.focus(window, cx);
+            }
+        }
+        let clock = self.presentation.screen == Screen::Clock;
+        let content = self.render_content(window, cx);
+        div()
+            .id("auth-navigation-root")
+            .size_full()
+            .when_some(focus, |el, focus| {
+                el.track_focus(&focus)
+                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        if event.is_held {
+                            return;
+                        }
+                        let action = if clock {
+                            Some(Navigation::Reveal)
+                        } else if event.keystroke.key == "escape" {
+                            Some(if view.presentation.picker().is_some() {
+                                Navigation::Back
+                            } else {
+                                Navigation::ReturnToClock
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some(action) = action {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.request_navigation(action, revision, cx);
+                        }
+                    }))
+                    .when(clock, |el| {
+                        el.on_click(cx.listener(move |view, event, _, cx| {
+                            // Keyboard input is handled on key-down exactly once;
+                            // GPUI also synthesizes a click on key release.
+                            if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                                view.request_navigation(Navigation::Reveal, revision, cx);
+                            }
+                        }))
+                    })
+            })
+            .child(content)
+    }
+}
+
+impl AuthView {
+    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx);
         let viewport = window.viewport_size();
         let layout = Layout::for_surface(
@@ -161,16 +261,15 @@ impl Render for AuthView {
         }
         if let Some(picker) = self.presentation.picker() {
             // Host supplies the open picker and the selection snapshot. The
-            // list has no callbacks or command/identity strings, and there is
-            // no visible credential widget while a picker is open.
-            self.field = None;
+            // list has no authentication callbacks or command/identity strings,
+            // and there is no credential placeholder while a picker is open.
             let (title, choices) = match picker {
                 Picker::Accounts => (tr("Choose a user"), &self.presentation.accounts),
                 Picker::Sessions => (tr("Choose a session"), &self.presentation.sessions),
             };
-            // The picker is a passive list of host-supplied choices, not a
-            // group of form controls. Use Toolkit avatars and its check glyph;
-            // no independent palette, icons, event handlers or selection state.
+            // Host-supplied choices, not a group of form controls. Reuse
+            // Toolkit Button, Avatar and check glyph. No independent palette
+            // or selection state.
             let avatar_size = (typography.md.size * 2.6).max(px(32.));
             let row_height = if picker == Picker::Accounts {
                 avatar_size.max(typography.md.line_height)
@@ -179,9 +278,9 @@ impl Render for AuthView {
             } + spacing.sm * 2.;
             let mut list = div()
                 .id("auth-picker-list")
-                .role(gpui::Role::ListBox)
+                .role(gpui::Role::Group)
                 .aria_label(title.clone())
-                .aria_disabled(true)
+                .aria_disabled(self.navigation_focus.is_none())
                 .w_full()
                 .flex()
                 .flex_col()
@@ -193,14 +292,22 @@ impl Render for AuthView {
                 }
                 visible_count += 1;
                 let selected = choices.selected() == Some(index);
-                let mut row = div()
-                    .id(gpui::SharedString::from(format!(
+                let action = Navigation::Choose { picker, index };
+                let revision = self.revision;
+                let mut row =
+                    Button::new(gpui::SharedString::from(format!(
                         "auth-picker-row-{picker:?}-{index}"
                     )))
-                    .role(gpui::Role::ListBoxOption)
-                    .aria_label(label.clone())
-                    .aria_selected(selected)
-                    .aria_disabled(true)
+                    .accessibility_label(label.clone())
+                    .when(selected, |el| el.aria_description(tr("Selected")))
+                    .disabled(!self.can_navigate(action))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |el| el.border_color(colors.ring))
+                    .hover(move |el| el.bg(colors.accent))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.request_navigation(action, revision, cx)
+                    }))
                     .w_full()
                     .min_h(row_height)
                     .flex()
@@ -285,7 +392,14 @@ impl Render for AuthView {
                 )
                 .child(list)
                 .child(
-                    button_with_state("auth-picker-back", tr("Back"), true, window, cx).w_full(),
+                    self.navigation_button(
+                        "auth-picker-back",
+                        tr("Back"),
+                        Navigation::Back,
+                        window,
+                        cx,
+                    )
+                    .w_full(),
                 );
             let body = div()
                 .w_full()
@@ -397,10 +511,26 @@ impl Render for AuthView {
             );
 
         if self.presentation.shows_field() {
-            if self.field.is_none() {
-                self.field = Some(Self::mount_field(window, cx));
-            }
-            pod = pod.child(div().w_full().child(self.field.as_ref().unwrap().clone()));
+            // Until a reviewed credential channel exists, show only an
+            // explicitly unavailable placeholder. A disabled generic editor
+            // still participates in tab/IME handling; do not mount it at all.
+            pod = pod.child(
+                div()
+                    .id("auth-credential-unavailable")
+                    .role(gpui::Role::Label)
+                    .aria_label(tr("Password input unavailable"))
+                    .w_full()
+                    .min_h(typography.md.line_height + spacing.sm * 2.)
+                    .flex()
+                    .items_center()
+                    .p(spacing.sm)
+                    .rounded(radius.md)
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.input)
+                    .text_color(colors.muted_foreground)
+                    .child(tr("Password")),
+            );
             pod = pod.child(
                 button_with_state(
                     "auth-submit-unavailable",
@@ -458,15 +588,36 @@ impl Render for AuthView {
                     })
                 });
             choices = choices.child(
-                button_with_state("auth-session-choice", session, true, window, cx)
-                    .accessibility_label(tr("Session choice")),
+                self.navigation_button(
+                    "auth-session-choice",
+                    session,
+                    Navigation::Open(Picker::Sessions),
+                    window,
+                    cx,
+                )
+                .accessibility_label(tr("Session choice")),
             );
         }
         if self.presentation.account_choices() {
             choices = choices.child(
-                button_with_state("auth-account-choice", tr("Switch user"), true, window, cx)
-                    .accessibility_label(tr("Switch user")),
+                self.navigation_button(
+                    "auth-account-choice",
+                    tr("Switch user"),
+                    Navigation::Open(Picker::Accounts),
+                    window,
+                    cx,
+                )
+                .accessibility_label(tr("Switch user")),
             );
+        }
+        if self.navigation_focus.is_some() {
+            choices = choices.child(self.navigation_button(
+                "auth-return-clock",
+                tr("Back"),
+                Navigation::ReturnToClock,
+                window,
+                cx,
+            ));
         }
         if let Some(keyboard) = &self.presentation.keyboard_label {
             choices = choices.child(

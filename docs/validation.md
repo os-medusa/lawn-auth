@@ -150,3 +150,51 @@ edfe43723b2b6520e862e036a716764612dd03af8248f8d92a5d27b38bcd813c  login-account-
 0e9786320b6cbeac2b617966d665429c65eae3533c3900c6f7b66a8536756f75  login-session-picker-selection-moved.png
 11a9849d41dc970cf9875660d45f263834c2222776805dcd64114b1058b374cf  login-session-picker.png
 ```
+
+## App-local interactive navigation — 2026-12-31
+
+Auth now emits non-secret `NavigationRequest` events when navigation is
+explicitly enabled by its presentation host. The default view stays passive;
+the host supplies immutable display snapshots and can reject any request.
+The revision is an app-local freshness check, not a transport/security token.
+No external protocol was defined or implemented.
+
+The shared UI reuses Toolkit Button, Avatar, check glyph, tokens, and the
+Toolkit Root in the test host for normal Tab traversal. The choice panel is a
+group of ordinary buttons; selection is announced in the selected button's
+description. It does not pretend to implement roving-focus listbox behavior.
+Actual GPUI keyboard down/up and pointer dispatch were tested, including
+revealing the clock, rejecting a held key and a duplicate keyboard click,
+opening each picker, choosing Plasma and Sam Rivera, returning from the picker,
+returning to the clock in both Login and Lock, rejecting a stale revision, and
+rejecting navigation while the host marks the conversation busy. The fixture
+asserts the view cannot change its own snapshot before the host responds.
+
+The earlier generic disabled FieldFrame still received Tab focus in the
+interactive fixture. It has been removed entirely until the secure credential
+boundary is reviewed. The current placeholder is static text styled with the
+Toolkit input/border/muted tokens; no InputState, IME, clipboard, credential
+buffer, or auth submission handler is mounted.
+
+- Formatting and locked UI all-targets check passed.
+- Default locked tests: 12 passed (10 model + 2 actual CLI).
+- Visual feature tests: 12 passed, two explicit renderer tests ignored by
+  default. Both explicit tests passed with the headless Vulkan adapter:
+  14 display scenario windows/23 images plus 2 interactive navigation
+  windows/6 images, for 29 total captures.
+- Independent read-only review found no authority or credential regression.
+  Addressed listbox semantics, phase-change focus restoration and stale
+  revision coverage; reran the entire suite.
+- See the missing-interface inventory in [integration.md](integration.md).
+  Production modes continue to exit 69; no genuine Login/Lock session has been
+  tested, and no other repository was changed.
+
+Interactive fixture capture hashes:
+```text
+ebb365b06ee89047c56d13600ae3af22b13508a5b1ec6f794554b38be324499b  navigation-Lock-clock.png
+fe0f0edf339d33d16b7f3ad88ea639f18d8fcd9dcb38ef6195939de2f95328b6  navigation-Lock-revealed.png
+ebb365b06ee89047c56d13600ae3af22b13508a5b1ec6f794554b38be324499b  navigation-Login-clock.png
+70ddbd5e08234b856858611093036d126ad73e78bb38f4b604216c367aed5282  navigation-Login-revealed.png
+cb721d0362e194e94b243e8bf17166c6c7a5becabd6e78b44eabb8afba89c923  navigation-login-selected.png
+29a267200803960f85cd5f32a347c9f6885997fc5f2f1db7515076a014ce87d8  navigation-login-users.png
+```
