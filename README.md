@@ -27,7 +27,11 @@ Login and Lock share two separately rendered presentation stages: a clock
 and date on the host-owned background, followed by the account/conversation
 panel. The clock stage discards account labels and never mounts an editor.
 Only a host-supplied update changes the stage; the fixture emulates display
-updates, not wake, login, or unlock.
+updates, not wake, login, or unlock. Login also has separate account and
+session list presentations. Lists come from the future host, are bounded
+visible labels with a selected index, and contain no account identifier or
+launch command. Lock and Clock discard the lists; a picker hides the editor.
+If no session is selected, Login does not display the password prompt.
 
 The presentation accepts only display information: selected account label and
 avatar initials, localized date/time, choice labels and the current display

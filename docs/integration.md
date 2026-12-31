@@ -43,6 +43,11 @@ compatibility with the compositor's embedded UI.
    forwards the reveal key as the first credential character. Return to the
    clock retires the visible credential editor and does not unlock. The same
    compositor-owned background stays in place through both states.
+   Login choice presentation receives bounded host-provided user/session
+   labels and the currently selected row. It must not enumerate or execute
+   desktop entries, derive system account identities from labels, or assume
+   a default Lawn session. The host validates and owns any future choice
+   requests; Lock and Clock receive no choice lists.
    Existing authority supplies prompt and display state; the external view
    provides only interaction requests specific to that conversation. Secure
    credential handling requires an independently reviewed channel and editor;

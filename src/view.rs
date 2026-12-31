@@ -4,7 +4,7 @@
 //! an authentication response. An editor remains disabled until an approved
 //! secure presentation/credential contract is integrated.
 
-use crate::model::{DisplayPhase, Layout, Mode, Presentation, Screen};
+use crate::model::{DisplayPhase, Layout, Mode, Picker, Presentation, Screen};
 use gpui::{
     AppContext, Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px,
 };
@@ -13,7 +13,7 @@ use lawn_toolkit::{
     ui::{
         avatar::avatar,
         base_theme::tokens,
-        controls::button_with_state,
+        controls::{button_with_state, radio},
         input::{FieldFrame, InputMode, InputState},
         scroll_view::ScrollView,
     },
@@ -55,7 +55,9 @@ impl AuthView {
         }
         let next = next.bounded();
         if self.presentation != next {
-            if self.presentation.screen != next.screen {
+            if self.presentation.screen != next.screen
+                || self.presentation.picker() != next.picker()
+            {
                 self.scroll = ScrollView::new();
             }
             if !next.shows_field() {
@@ -156,13 +158,94 @@ impl Render for AuthView {
                 )
                 .into_any_element();
         }
+        if let Some(picker) = self.presentation.picker() {
+            // Host supplies the open picker and the selection snapshot. The
+            // list has no callbacks or command/identity strings, and there is
+            // no visible credential widget while a picker is open.
+            self.field = None;
+            let (title, choices) = match picker {
+                Picker::Accounts => (tr("Choose a user"), &self.presentation.accounts),
+                Picker::Sessions => (tr("Choose a session"), &self.presentation.sessions),
+            };
+            let mut list = div().w_full().flex().flex_col().gap(spacing.xs);
+            for (index, label) in choices.labels().iter().enumerate() {
+                if label.trim().is_empty() {
+                    continue;
+                }
+                let selected = choices.selected() == Some(index);
+                let row = div()
+                    .w_full()
+                    .min_h(px(38.))
+                    .p(spacing.xs)
+                    .rounded(radius.md)
+                    .when(selected, |el| el.bg(colors.accent))
+                    .child(radio(
+                        gpui::SharedString::from(format!("auth-picker-{picker:?}-{index}")),
+                        label.clone(),
+                        selected,
+                        true,
+                        cx,
+                    ));
+                list = list.child(row);
+            }
+            let panel = div()
+                .w(px(layout.panel_width))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .gap(spacing.lg)
+                .p(spacing.lg)
+                .rounded(radius.xl)
+                .bg(colors.surface)
+                .border_1()
+                .border_color(colors.border)
+                .text_color(colors.surface_foreground)
+                .child(
+                    div()
+                        .text_size(typography.xl.size * 1.2)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(list)
+                .child(
+                    button_with_state("auth-picker-back", tr("Back"), true, window, cx).w_full(),
+                );
+            let body = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .p(spacing.xxl)
+                .font_family(typography.sans)
+                .text_size(typography.md.size)
+                .child(panel);
+            return if layout.scroll || choices.labels().len() > 6 {
+                div()
+                    .size_full()
+                    .child(self.scroll.element("auth-picker-scroll", body))
+                    .into_any_element()
+            } else {
+                body.size_full().justify_center().into_any_element()
+            };
+        }
         let phase = self.presentation.phase;
         let mode = self.presentation.mode;
         let caption = tr(match mode {
             Mode::Login => "Sign in",
             Mode::Lock => "Unlock session",
         });
-        let status = Self::phase_text(phase);
+        let status = if mode == Mode::Login
+            && matches!(phase, DisplayPhase::Prompt | DisplayPhase::Declined)
+            && self.presentation.sessions.selected().is_none()
+        {
+            tr(if self.presentation.sessions.is_available() {
+                "Choose a session to continue"
+            } else {
+                "No sessions available"
+            })
+        } else {
+            Self::phase_text(phase)
+        };
         let mut pod = div()
             .w(px(layout.panel_width))
             .max_w_full()
@@ -277,9 +360,20 @@ impl Render for AuthView {
             .justify_center()
             .flex_wrap()
             .gap(spacing.md);
-        if let Some(session) = self.presentation.session_label() {
+        if mode.session_choices() {
+            let session = self
+                .presentation
+                .session_label()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    tr(if self.presentation.sessions.is_available() {
+                        "Choose a session"
+                    } else {
+                        "No sessions available"
+                    })
+                });
             choices = choices.child(
-                button_with_state("auth-session-choice", session.to_owned(), true, window, cx)
+                button_with_state("auth-session-choice", session, true, window, cx)
                     .accessibility_label(tr("Session choice")),
             );
         }

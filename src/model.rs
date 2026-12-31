@@ -50,6 +50,48 @@ impl DisplayPhase {
     }
 }
 
+/// A host-rendered choice panel, not an authentication state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picker {
+    Accounts,
+    Sessions,
+}
+
+/// Only bounded, visible choices in the current host snapshot. An index is
+/// presentation metadata, never a system account/session identifier or command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChoiceList {
+    labels: Vec<String>,
+    selected: Option<usize>,
+}
+impl ChoiceList {
+    pub const MAX_ITEMS: usize = 32;
+
+    pub fn new(labels: Vec<String>, selected: Option<usize>) -> Self {
+        let labels: Vec<_> = labels
+            .into_iter()
+            .take(Self::MAX_ITEMS)
+            .map(|s| bounded_label(&s, 64))
+            .collect();
+        let selected = selected.filter(|&i| labels.get(i).is_some_and(|s| !s.trim().is_empty()));
+        Self { labels, selected }
+    }
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+    pub fn selected_label(&self) -> Option<&str> {
+        self.selected
+            .and_then(|i| self.labels.get(i))
+            .map(String::as_str)
+    }
+    pub fn is_available(&self) -> bool {
+        self.labels.iter().any(|s| !s.trim().is_empty())
+    }
+}
+
 /// Trusted host-supplied, non-secret display labels. No account resolution,
 /// login policy, filesystem paths or greeter authorization here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,13 +103,18 @@ pub struct Presentation {
     pub initials: String,
     pub date: String,
     pub time: String,
-    pub session_label: Option<String>,
+    pub accounts: ChoiceList,
+    pub sessions: ChoiceList,
+    pub picker: Option<Picker>,
     pub keyboard_label: Option<String>,
 }
 
 impl Presentation {
     pub fn shows_field(&self) -> bool {
-        self.screen == Screen::Authentication && self.phase.shows_field()
+        self.screen == Screen::Authentication
+            && self.picker().is_none()
+            && self.phase.shows_field()
+            && (self.mode == Mode::Lock || self.sessions.selected().is_some())
     }
 
     pub fn account_choices(&self) -> bool {
@@ -76,8 +123,21 @@ impl Presentation {
 
     pub fn session_label(&self) -> Option<&str> {
         (self.screen == Screen::Authentication && self.mode.session_choices())
-            .then(|| self.session_label.as_deref())
+            .then(|| self.sessions.selected_label())
             .flatten()
+    }
+
+    pub fn picker(&self) -> Option<Picker> {
+        if self.screen != Screen::Authentication
+            || !self.mode.account_choices()
+            || !matches!(self.phase, DisplayPhase::Prompt | DisplayPhase::Declined)
+        {
+            return None;
+        }
+        self.picker.filter(|picker| match picker {
+            Picker::Accounts => self.accounts.is_available(),
+            Picker::Sessions => self.sessions.is_available(),
+        })
     }
 
     /// Normalize only visible labels, never transport identifiers or secrets.
@@ -87,15 +147,18 @@ impl Presentation {
         self.initials = bounded_label(&self.initials, 4);
         self.date = bounded_label(&self.date, 96);
         self.time = bounded_label(&self.time, 32);
-        self.session_label = self.session_label.map(|s| bounded_label(&s, 48));
         self.keyboard_label = self.keyboard_label.map(|s| bounded_label(&s, 24));
         // The clock stage needs no account or credential metadata.
         if self.screen == Screen::Clock {
             self.display_name.clear();
             self.initials.clear();
-            self.session_label = None;
             self.keyboard_label = None;
         }
+        if self.screen == Screen::Clock || self.mode == Mode::Lock {
+            self.accounts = ChoiceList::default();
+            self.sessions = ChoiceList::default();
+        }
+        self.picker = self.picker();
         self
     }
 }
@@ -199,10 +262,18 @@ mod tests {
             initials: String::new(),
             date: String::new(),
             time: String::new(),
-            session_label: Some("Lawn".into()),
+            accounts: ChoiceList::new(vec!["Alex".into(), "Sam".into()], Some(0)),
+            sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
+            picker: Some(Picker::Sessions),
             keyboard_label: None,
         };
+        let p = p.bounded();
         assert_eq!(p.session_label(), None);
+        assert!(
+            p.picker().is_none()
+                && p.accounts.labels().is_empty()
+                && p.sessions.labels().is_empty()
+        );
     }
     #[test]
     fn clock_stage_discards_account_metadata_and_never_exposes_fields() {
@@ -215,7 +286,9 @@ mod tests {
                 initials: "E".into(),
                 date: "Thursday".into(),
                 time: "15:56".into(),
-                session_label: Some("Lawn".into()),
+                accounts: ChoiceList::new(vec!["Alex".into(), "Sam".into()], Some(0)),
+                sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
+                picker: Some(Picker::Sessions),
                 keyboard_label: Some("US".into()),
             }
             .bounded();
@@ -226,5 +299,60 @@ mod tests {
             assert!(model.keyboard_label.is_none());
             assert_eq!(model.time, "15:56");
         }
+    }
+    #[test]
+    fn choices_are_bounded_and_do_not_invent_selected_session() {
+        let empty = ChoiceList::new(vec![], Some(0));
+        assert!(!empty.is_available());
+        assert_eq!(empty.selected(), None);
+        let labels = vec![
+            "Lawn".into(),
+            "Plasma".into(),
+            "GNOME".into(),
+            "Plasma".into(),
+        ];
+        let list = ChoiceList::new(labels.clone(), Some(3));
+        assert_eq!(list.selected(), Some(3));
+        assert_eq!(list.selected_label(), Some("Plasma"));
+        assert_eq!(ChoiceList::new(labels, Some(11)).selected_label(), None);
+        assert_eq!(ChoiceList::new(vec![" ".into()], Some(0)).selected(), None);
+        let long = ChoiceList::new(vec!["x".repeat(1000); 100], Some(90));
+        assert_eq!(long.labels().len(), ChoiceList::MAX_ITEMS);
+        assert_eq!(long.labels()[0].chars().count(), 64);
+        assert_eq!(long.selected(), None);
+    }
+    #[test]
+    fn pickers_are_login_only_and_never_show_password_fields() {
+        let mut p = Presentation {
+            mode: Mode::Login,
+            screen: Screen::Authentication,
+            phase: DisplayPhase::Prompt,
+            display_name: "Alex".into(),
+            initials: "AD".into(),
+            date: String::new(),
+            time: String::new(),
+            accounts: ChoiceList::new(vec!["Alex".into(), "Sam".into()], Some(0)),
+            sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(1)),
+            picker: Some(Picker::Sessions),
+            keyboard_label: None,
+        };
+        assert_eq!(p.picker(), Some(Picker::Sessions));
+        assert_eq!(p.session_label(), Some("Plasma"));
+        assert!(!p.shows_field());
+        p.picker = Some(Picker::Accounts);
+        assert_eq!(p.picker(), Some(Picker::Accounts));
+        assert!(!p.shows_field());
+        p.phase = DisplayPhase::Verifying;
+        assert_eq!(p.picker(), None);
+        p.phase = DisplayPhase::Prompt;
+        p.picker = None;
+        p.sessions = ChoiceList::default();
+        assert!(!p.shows_field());
+        p.sessions = ChoiceList::new(vec!["Lawn".into()], None);
+        assert!(!p.shows_field());
+        p.sessions = ChoiceList::new(vec!["Lawn".into()], Some(0));
+        assert!(p.shows_field());
+        p.mode = Mode::Lock;
+        assert_eq!(p.bounded().picker(), None);
     }
 }

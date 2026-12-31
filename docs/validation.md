@@ -84,3 +84,35 @@ c2358f02e882e8a653d07466624892bf5356d341947c1f9b70619e5705df8a05  login-large-te
 3319b232c6b72e7a3806c406fa0d971fac8e3c5acd691330187344e5a7994047  login-light.png
 27029ea3aa3c3d6db526ca33cf327c9b5ee7687915f1ff55294cfb76a6eda743  login-waiting.png
 ```
+
+## Login choice presentation refinement — 2026-12-31
+
+The Login test view now supports separate user and session choice screens, using
+Toolkit radio controls. The list is bounded to 32 visible labels, each at most
+64 scalar values; selected indexes are validated and there is no guessed
+default. Duplicate labels retain distinct display positions; no system
+identifier, launch command or path is accepted. Clock and Lock drop lists.
+An open picker hides the credential field; Login without a selected session
+also hides it. Real account enumeration, choosing an installed session, and
+session start remain the host's responsibility, outside current scope.
+
+- `cargo fmt --all -- --check`, `cargo check --locked --features ui --all-targets`: passed.
+- `cargo test --locked`: 11 passed (9 model, 2 CLI).
+- `cargo test --locked --features visual-capture --all-targets`: 11 passed,
+  1 ignored offscreen fixture; explicit fixture run passed.
+- 13 scenario windows, 19 images including separate account/session choice
+  screens, a simulated selection of Plasma, account change, and empty sessions.
+- Choice widgets in this build are non-interactive. Selection is a synthetic
+  host display update in a test, not a live account/session request. No
+  credentials, system auth, compositor, or session launch changes.
+- Independent read-only review found no material issue in the choice model and
+  UI. The follow-up empty-session gate and centered picker were retested.
+
+Updated choice captures:
+```text
+edfe43723b2b6520e862e036a716764612dd03af8248f8d92a5d27b38bcd813c  login-account-picker-selected.png
+d1dbe98b07c431833991d6b7ccfca189aa241488dd90b6b7692775ad43d59328  login-account-picker.png
+19560ccf059a37205c5e852effbf0b59e5e5ba8d2a3bf35d4da1fead07061c96  login-session-picker-selected.png
+db5467a107ff7cabd95808ba3175147f6b68c019d54c0bf7244f5debec625cf3  login-session-picker.png
+ea0adeac1dcef955d3e3510724cafbaaab18c6247ff46d8a270588b9192e705e  login-empty-sessions.png
+```

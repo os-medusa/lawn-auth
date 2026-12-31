@@ -3,7 +3,7 @@
 //! no greetd connection and no interactive credentials.
 
 use crate::{
-    model::{DisplayPhase, Mode, Presentation, Screen},
+    model::{ChoiceList, DisplayPhase, Mode, Picker, Presentation, Screen},
     view::AuthView,
 };
 use gpui::{
@@ -49,7 +49,20 @@ fn sample(mode: Mode, phase: DisplayPhase) -> Presentation {
         initials: "AD".into(),
         date: "Thursday, December 31".into(),
         time: "15:56".into(),
-        session_label: Some("Lawn (Wayland)".into()),
+        accounts: ChoiceList::new(
+            vec!["Alex Doe".into(), "Sam Rivera".into(), "Taylor Lee".into()],
+            Some(0),
+        ),
+        sessions: ChoiceList::new(
+            vec![
+                "Lawn (Wayland)".into(),
+                "Plasma (Wayland)".into(),
+                "GNOME".into(),
+                "Sway".into(),
+            ],
+            Some(0),
+        ),
+        picker: None,
         keyboard_label: Some("US".into()),
     }
 }
@@ -60,6 +73,33 @@ fn capture_ui() {
     let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
     std::fs::create_dir_all(&root).unwrap();
     let cases = [
+        (
+            "login-session-picker",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            true,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "login-account-picker",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            false,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "login-empty-sessions",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            false,
+            640.,
+            500.,
+            1.,
+        ),
         (
             "lock-tiny",
             Mode::Lock,
@@ -183,7 +223,14 @@ fn capture_ui() {
                     };
                     assert!(!view.update_presentation(sample(other, phase), cx));
                     if !matches!(name, "login-light" | "lock-dark") {
-                        assert!(view.update_presentation(sample(mode, phase), cx));
+                        let mut state = sample(mode, phase);
+                        match name {
+                            "login-session-picker" => state.picker = Some(Picker::Sessions),
+                            "login-account-picker" => state.picker = Some(Picker::Accounts),
+                            "login-empty-sessions" => state.sessions = ChoiceList::default(),
+                            _ => {}
+                        }
+                        assert!(view.update_presentation(state, cx));
                     }
                 });
                 captured_view.replace(Some(view.clone()));
@@ -235,6 +282,31 @@ fn capture_ui() {
         let corner = rgba.get_pixel(rgba.width() - 4, rgba.height() - 4);
         assert_eq!(corner[0] < 100, dark);
         rgba.save(root.join(format!("{name}.png"))).unwrap();
+        if matches!(name, "login-session-picker" | "login-account-picker") {
+            let view = fixture_view.borrow().as_ref().unwrap().clone();
+            let mut selection = sample(mode, phase);
+            if name == "login-session-picker" {
+                selection.sessions = ChoiceList::new(selection.sessions.labels().to_vec(), Some(1));
+            } else {
+                selection.accounts = ChoiceList::new(selection.accounts.labels().to_vec(), Some(1));
+                selection.display_name = "Sam Rivera".into();
+                selection.initials = "SR".into();
+            }
+            // Only a simulated trusted display snapshot; no real selection,
+            // shell command, or authentication request is executed.
+            app.update(|cx| {
+                assert!(view.update(cx, |view, cx| view.update_presentation(selection, cx)))
+            });
+            app.run_until_parked();
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+            let changed = app.capture_screenshot(handle.into()).unwrap();
+            assert_ne!(changed.as_raw(), rgba.as_raw());
+            changed
+                .save(root.join(format!("{name}-selected.png")))
+                .unwrap();
+        }
         if name == "lock-dark" {
             let view = fixture_view.borrow().as_ref().unwrap().clone();
             let mut next = sample(mode, DisplayPhase::Prompt);
