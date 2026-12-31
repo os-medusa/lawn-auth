@@ -66,6 +66,7 @@ mod tests {
             "Выберите сеанс, чтобы продолжить",
         ),
         ("Choose a user", "Выберите пользователя"),
+        ("Choose keyboard layout", "Выберите раскладку клавиатуры"),
         ("Enter your password", "Введите пароль"),
         ("Keyboard layout", "Раскладка клавиатуры"),
         ("No sessions available", "Нет доступных сеансов"),
@@ -168,6 +169,7 @@ mod tests {
             ),
             picker: None,
             keyboard_label: Some("US".into()),
+            keyboard_layouts: ChoiceList::default(),
         };
         let initial = state.clone();
         let captured_view = Rc::new(RefCell::new(None::<Entity<AuthView>>));

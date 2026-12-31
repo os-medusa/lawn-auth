@@ -13,6 +13,19 @@ pub(crate) struct RowFocus {
 }
 
 impl RowFocus {
+    fn new(index: usize, cx: &mut App) -> Self {
+        Self {
+            index,
+            handle: cx.focus_handle().tab_stop(true),
+            bounds: Rc::new(Cell::new(None)),
+        }
+    }
+
+    #[cfg(all(test, feature = "visual-capture"))]
+    pub(crate) fn fixture_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.bounds.get()
+    }
+
     pub fn observe_geometry(&self) -> impl IntoElement {
         let bounds = self.bounds.clone();
         // Layout observation only: this canvas draws nothing and installs
@@ -53,19 +66,17 @@ impl PickerFocus {
             .map(|r| r.index)
             .eq(indexes.iter().copied())
         {
+            // Preserve focus and measured geometry for every surviving
+            // display index; only newly visible rows need new handles.
+            // A removed focused row is repaired by Auth's scoped focus-loss
+            // observer after GPUI has drawn the new tree.
             self.rows = indexes
                 .into_iter()
-                .map(|index| RowFocus {
-                    index,
-                    handle: cx.focus_handle().tab_stop(true),
-                    bounds: Rc::new(Cell::new(None)),
-                })
+                .map(|index| self.row(index).unwrap_or_else(|| RowFocus::new(index, cx)))
                 .collect();
-            self.back = Some(RowFocus {
-                index: usize::MAX,
-                handle: cx.focus_handle().tab_stop(true),
-                bounds: Rc::new(Cell::new(None)),
-            });
+        }
+        if self.back.is_none() {
+            self.back = Some(RowFocus::new(usize::MAX, cx));
         }
     }
 

@@ -32,7 +32,7 @@ the isolated fixture responds to these requests with synthetic display
 snapshots. There is no real wake, account switch, login, or unlock. Login also has separate account and
 session list presentations. Lists come from the future host, are bounded
 visible labels with a selected index, and contain no account identifier or
-launch command. Lock and Clock discard the lists; a picker hides the editor.
+launch command. Lock and Clock discard the account/session lists; a picker hides the editor.
 If no session is selected, Login does not display the password placeholder.
 No credential editor is mounted, including in the interactive UI fixture.
 
@@ -161,3 +161,30 @@ run the explicit ignored tests `motion_visual::incoming_stage_motion`,
 and `visual::capture_ui` (one invocation each). The normal feature suite
 checks the GPUI accessibility tree and the clock's task lifecycle, too.
 No physical multi-output, greeter/PAM, or compositor recovery claim is made.
+
+### Keyboard-layout display choices
+
+Both Login and Lock can display an owner-supplied list of keyboard-layout
+labels and the observed current selection. If choices are unavailable the
+read-only host label remains passive. The clock retains neither. The shared
+picker hides the password placeholder, and only emits a revision-bound
+non-secret request to open/choose/back (display index, never XKB identifier).
+A synthetic fixture can acknowledge a request by publishing new labels; the
+view does not switch the system keyboard, read keymaps, enumerate layouts or
+change input/authorization policy. Any future actual selection must be
+validated and confirmed by the existing keyboard/seat owner (#8/#11/#18).
+
+Run the keyboard choice and shared theme fixtures separately with the same
+headless renderer and capture environment:
+
+```sh
+cargo test --locked --features visual-capture --lib \
+  keyboard_visual::keyboard_choice_ui -- --ignored --exact --nocapture
+cargo test --locked --features visual-capture --test appearance_fixture \
+  live_toolkit_theme_on_same_auth_view -- --ignored --exact --nocapture
+```
+
+The second fixture switches the existing Toolkit Theme in the same Auth view
+and checks the fixed host backdrop, unchanged presentation model, and
+rendered accent. The simulated host owns the fallback choice; no new
+Appearance service or persistence is added.

@@ -64,6 +64,7 @@ fn sample(mode: Mode, phase: DisplayPhase) -> Presentation {
         ),
         picker: None,
         keyboard_label: Some("US".into()),
+        keyboard_layouts: ChoiceList::default(),
     }
 }
 
@@ -524,6 +525,12 @@ fn navigation_ui() {
                         Picker::Sessions => {
                             snapshot.sessions =
                                 ChoiceList::new(snapshot.sessions.labels().to_vec(), Some(index))
+                        }
+                        Picker::KeyboardLayouts => {
+                            snapshot.keyboard_layouts = ChoiceList::new(
+                                snapshot.keyboard_layouts.labels().to_vec(),
+                                Some(index),
+                            );
                         }
                     }
                     snapshot.picker = None;

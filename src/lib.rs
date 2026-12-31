@@ -18,3 +18,6 @@ mod visual;
 
 #[cfg(all(test, feature = "visual-capture"))]
 mod motion_visual;
+
+#[cfg(all(test, feature = "visual-capture"))]
+mod keyboard_visual;

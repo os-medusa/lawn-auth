@@ -47,7 +47,8 @@ compatibility with the compositor's embedded UI.
    labels and the currently selected row. It must not enumerate or execute
    desktop entries, derive system account identities from labels, or assume
    a default Lawn session. The host validates and owns any future choice
-   requests; Lock and Clock receive no choice lists.
+   requests; Lock and Clock receive no account/session choice lists. Both
+   modes may receive display-only keyboard layout choices; Clock receives none.
    Existing authority supplies prompt and display state; the external view
    provides only interaction requests specific to that conversation. Secure
    credential handling requires an independently reviewed channel and editor;
@@ -138,3 +139,28 @@ the local snapshot revision explicitly when its underlying identity or
 conversation changes without changing any visible labels. This is not a
 transport authorization token; authoritative generation validation is still
 required on the host.
+
+## Cross-project coordination — 2026-12-31
+
+Rechecked against compositor main
+[`384f249`](https://github.com/os-medusa/lawn-compositor/commit/384f24991a75d17f6428cd6e7796ddfe544499a7).
+The protected external presenter remains unavailable. The existing native
+Auth and separate Login environment remain authoritative. Track implementation
+and verification through existing compositor issues, not a second UI protocol:
+
+- [#8 coordination](https://github.com/os-medusa/lawn-compositor/issues/8#issuecomment-8254777104):
+  #9 lifecycle with #14/#21, #10 output with #15/#16, #11 display
+  snapshots with #14, and #13 appearance with #23 where primitives overlap.
+  The existing credential owner is separate (#12).
+- [#15 geometry review](https://github.com/os-medusa/lawn-compositor/issues/15#issuecomment-8254792998):
+  existing DisplayConfig1 output identity, bounds and scale are reusable for
+  ordinary display configuration; the native reserved work area needs a coherent
+  revision/lifetime across output changes. Standard presentation feedback is
+  not proof of protected Auth readiness. Do not use it as an authorization gate.
+- [#13 Appearance review](https://github.com/os-medusa/lawn-compositor/issues/13#issuecomment-8254834033):
+  the compositor already shares its native background loading path, but the
+  single per-account source before login is not wired; the Panel-only appearance
+  protocol does not supply it. Auth consumes Toolkit Theme tokens without
+  owning backgrounds or a second preference store.
+
+These are source-review conclusions, not qualification of an external host.

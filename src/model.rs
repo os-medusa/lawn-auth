@@ -55,6 +55,7 @@ impl DisplayPhase {
 pub enum Picker {
     Accounts,
     Sessions,
+    KeyboardLayouts,
 }
 
 /// App-local, non-secret presentation requests. They do not authenticate,
@@ -117,7 +118,10 @@ pub struct Presentation {
     pub accounts: ChoiceList,
     pub sessions: ChoiceList,
     pub picker: Option<Picker>,
+    /// Optional read-only label from a host that does not offer a list.
     pub keyboard_label: Option<String>,
+    /// Owner-supplied display choices, never XKB identifiers or commands.
+    pub keyboard_layouts: ChoiceList,
 }
 
 impl Presentation {
@@ -138,17 +142,32 @@ impl Presentation {
             .flatten()
     }
 
+    /// Display label for the currently observed layout, if the host supplied
+    /// one; do not invent an active layout from the first available choice.
+    pub fn keyboard_label(&self) -> Option<&str> {
+        if self.screen != Screen::Authentication {
+            return None;
+        }
+        self.keyboard_layouts
+            .selected_label()
+            .or(self.keyboard_label.as_deref())
+    }
+
+    fn available_picker(&self, picker: Picker) -> bool {
+        match picker {
+            Picker::Accounts => self.mode.account_choices() && self.accounts.is_available(),
+            Picker::Sessions => self.mode.session_choices() && self.sessions.is_available(),
+            Picker::KeyboardLayouts => self.keyboard_layouts.is_available(),
+        }
+    }
+
     pub fn picker(&self) -> Option<Picker> {
         if self.screen != Screen::Authentication
-            || !self.mode.account_choices()
             || !matches!(self.phase, DisplayPhase::Prompt | DisplayPhase::Declined)
         {
             return None;
         }
-        self.picker.filter(|picker| match picker {
-            Picker::Accounts => self.accounts.is_available(),
-            Picker::Sessions => self.sessions.is_available(),
-        })
+        self.picker.filter(|&picker| self.available_picker(picker))
     }
 
     pub fn allows_navigation(&self, action: Navigation) -> bool {
@@ -162,19 +181,13 @@ impl Presentation {
             Navigation::Reveal => false,
             Navigation::ReturnToClock => self.picker().is_none(),
             Navigation::Back => self.picker().is_some(),
-            Navigation::Open(picker) => {
-                self.mode == Mode::Login
-                    && self.picker().is_none()
-                    && match picker {
-                        Picker::Accounts => self.accounts.is_available(),
-                        Picker::Sessions => self.sessions.is_available(),
-                    }
-            }
+            Navigation::Open(picker) => self.picker().is_none() && self.available_picker(picker),
             Navigation::Choose { picker, index } => {
                 self.picker() == Some(picker)
                     && match picker {
                         Picker::Accounts => self.accounts.labels(),
                         Picker::Sessions => self.sessions.labels(),
+                        Picker::KeyboardLayouts => self.keyboard_layouts.labels(),
                     }
                     .get(index)
                     .is_some_and(|label| !label.trim().is_empty())
@@ -189,12 +202,16 @@ impl Presentation {
         self.initials = bounded_label(&self.initials, 4);
         self.date = bounded_label(&self.date, 96);
         self.time = bounded_label(&self.time, 32);
-        self.keyboard_label = self.keyboard_label.map(|s| bounded_label(&s, 24));
+        self.keyboard_label = self
+            .keyboard_label
+            .map(|s| bounded_label(&s, 24))
+            .filter(|s| !s.trim().is_empty());
         // The clock stage needs no account or credential metadata.
         if self.screen == Screen::Clock {
             self.display_name.clear();
             self.initials.clear();
             self.keyboard_label = None;
+            self.keyboard_layouts = ChoiceList::default();
         }
         if self.screen == Screen::Clock || self.mode == Mode::Lock {
             self.accounts = ChoiceList::default();
@@ -327,6 +344,7 @@ mod tests {
             sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
             picker: Some(Picker::Sessions),
             keyboard_label: None,
+            keyboard_layouts: ChoiceList::default(),
         };
         let p = p.bounded();
         assert_eq!(p.session_label(), None);
@@ -351,6 +369,7 @@ mod tests {
                 sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
                 picker: Some(Picker::Sessions),
                 keyboard_label: Some("US".into()),
+                keyboard_layouts: ChoiceList::default(),
             }
             .bounded();
             assert!(!model.shows_field());
@@ -383,7 +402,7 @@ mod tests {
         assert_eq!(long.selected(), None);
     }
     #[test]
-    fn pickers_are_login_only_and_never_show_password_fields() {
+    fn account_and_session_pickers_are_login_only_and_never_show_password_fields() {
         let mut p = Presentation {
             mode: Mode::Login,
             screen: Screen::Authentication,
@@ -396,6 +415,7 @@ mod tests {
             sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(1)),
             picker: Some(Picker::Sessions),
             keyboard_label: None,
+            keyboard_layouts: ChoiceList::default(),
         };
         assert_eq!(p.picker(), Some(Picker::Sessions));
         assert_eq!(p.session_label(), Some("Plasma"));
@@ -430,6 +450,7 @@ mod tests {
             sessions: ChoiceList::new(vec!["Lawn".into(), "Plasma".into()], Some(0)),
             picker: None,
             keyboard_label: None,
+            keyboard_layouts: ChoiceList::default(),
         };
         assert!(p.allows_navigation(Navigation::Open(Picker::Accounts)));
         assert!(p.allows_navigation(Navigation::Open(Picker::Sessions)));
@@ -488,5 +509,71 @@ mod tests {
         assert!(long < short);
         assert!(long * 8. * 0.70 <= 296.001);
         assert!(Layout::clock_font_size(1280., 200., 100., 12., "15:56") <= 46.);
+    }
+    #[test]
+    fn keyboard_choices_are_host_metadata_for_both_modes_not_clock_or_busy() {
+        for mode in [Mode::Login, Mode::Lock] {
+            let mut p = Presentation {
+                mode,
+                screen: Screen::Authentication,
+                phase: DisplayPhase::Prompt,
+                display_name: "Example User".into(),
+                initials: "EU".into(),
+                date: String::new(),
+                time: String::new(),
+                accounts: ChoiceList::new(vec!["Example User".into()], Some(0)),
+                sessions: ChoiceList::new(vec!["Lawn".into()], Some(0)),
+                picker: None,
+                keyboard_label: Some("US".into()),
+                keyboard_layouts: ChoiceList::default(),
+            }
+            .bounded();
+            let picker = Picker::KeyboardLayouts;
+            assert_eq!(p.keyboard_label(), Some("US"));
+            assert!(!p.allows_navigation(Navigation::Open(picker)));
+            p.keyboard_label = None;
+            p.keyboard_layouts = ChoiceList::new(
+                vec![
+                    "English (US)".into(),
+                    " ".into(),
+                    "English (US)".into(),
+                    "Русская".into(),
+                ],
+                Some(99),
+            );
+            assert_eq!(p.keyboard_label(), None, "no guessed active layout");
+            assert!(p.allows_navigation(Navigation::Open(picker)));
+            p.picker = Some(picker);
+            assert!(!p.shows_field());
+            assert_eq!(p.picker(), Some(picker));
+            assert!(!p.allows_navigation(Navigation::Choose { picker, index: 1 }));
+            assert!(!p.allows_navigation(Navigation::Choose {
+                picker,
+                index: usize::MAX
+            }));
+            assert!(p.allows_navigation(Navigation::Choose { picker, index: 2 }));
+            p.keyboard_layouts = ChoiceList::new(p.keyboard_layouts.labels().to_vec(), Some(3));
+            assert_eq!(p.keyboard_label(), Some("Русская"));
+            for phase in [
+                DisplayPhase::Waiting,
+                DisplayPhase::Verifying,
+                DisplayPhase::HandoffPending,
+                DisplayPhase::Disconnected,
+            ] {
+                p.phase = phase;
+                assert_eq!(p.picker(), None);
+                assert!(!p.allows_navigation(Navigation::Choose { picker, index: 3 }));
+                assert!(!p.allows_navigation(Navigation::Open(picker)));
+            }
+            p.phase = DisplayPhase::Declined;
+            assert_eq!(p.picker(), Some(picker));
+            p.screen = Screen::Clock;
+            let clock = p.bounded();
+            assert_eq!(clock.picker(), None);
+            assert!(clock.keyboard_layouts.labels().is_empty());
+            assert_eq!(clock.keyboard_label(), None);
+            assert!(!clock.allows_navigation(Navigation::Open(picker)));
+            assert!(clock.allows_navigation(Navigation::Reveal));
+        }
     }
 }

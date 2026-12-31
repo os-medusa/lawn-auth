@@ -18,6 +18,7 @@ fn snapshot(screen: Screen) -> Presentation {
         sessions: ChoiceList::default(),
         picker: None,
         keyboard_label: None,
+        keyboard_layouts: ChoiceList::default(),
     }
 }
 

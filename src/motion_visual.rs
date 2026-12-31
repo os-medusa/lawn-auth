@@ -39,6 +39,7 @@ fn incoming_stage_motion() {
         sessions: ChoiceList::new(vec!["Lawn (Wayland)".into()], Some(0)),
         picker: None,
         keyboard_label: None,
+        keyboard_layouts: ChoiceList::default(),
     };
     let initial = snapshot.clone();
     let reference = Rc::new(RefCell::new(None::<Entity<AuthView>>));

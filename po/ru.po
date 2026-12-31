@@ -35,6 +35,9 @@ msgstr "Выберите сеанс, чтобы продолжить"
 msgid "Choose a user"
 msgstr "Выберите пользователя"
 
+msgid "Choose keyboard layout"
+msgstr "Выберите раскладку клавиатуры"
+
 msgid "Enter your password"
 msgstr "Введите пароль"
 

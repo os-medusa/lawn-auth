@@ -312,3 +312,107 @@ bf000d05bfc17e95a916df13d2eebb3b47700c0d5432db03f1c510562c7da291  navigation-log
 94b83434e6645a2b20721abc4b45ee4def6ba7fe424f953674e717cd2b7df516  surface-short-updated.png
 69dff55053c3a1ae258abf9a69f5e2ae36576de521e94dbd876d4813edc260fe  surface-short.png
 ```
+
+## Continued standalone presentation validation — 2026-12-31
+
+Base Auth commit `666b0d0dc206c80a5cc12a6f088dd3c3d4104576`.
+Compositor coordination reference `384f24991a75d17f6428cd6e7796ddfe544499a7`.
+Toolkit/GPUI pins and Cargo.lock are unchanged from the preceding section.
+
+- Added bounded host-supplied keyboard-layout choices for both modes, with
+  current-layout fallback and revisioned display-only navigation. Actual
+  switching remains with the future host. The Russian catalog now covers 24
+  Auth-owned messages; staged catalog SHA-256:
+  `ef14ca15389c282ed4138bf4c9e14cf84d89115fd0dfc52efae9919d1785841d`.
+- Retired partial UI gestures on snapshot replacement; focus stays on
+  surviving controls and returns to the Auth root if the active control
+  disappears, without stealing deliberate blur or host sibling focus.
+  Nine GPUI lifecycle regressions cover these cases; they exercise only
+  presentation requests, not credential handling or authorization.
+- Proved live Toolkit theme and accent updates on the same Login/Lock view,
+  including a synthetic host-selected fallback and a fixed backdrop.
+  Appearance sourcing before login remains blocked by compositor #13.
+- Independent review identified a focus-loss regression on removed layout
+  controls and picker rows; the final fix and regression tests were reviewed.
+
+| Check | Outcome |
+|---|---|
+| Format, diff check, locked UI check all targets, staged translations | Passed |
+| Locked default tests | 14 passed |
+| Locked visual-capture all targets (serial) | 34 passed, 10 intentionally ignored renderer fixtures |
+| All ten explicitly invoked renderer fixtures (including keyboard layout and live shared theme) | Passed, 63 captures |
+| Independent follow-up review | Passed, no remaining blocking findings |
+| Final combined transcript SHA-256 | `df629ebd15b647e127c950e78205157c540968d9c8df6d27e4d9ce86e183e0db` |
+
+44 distinct feature-suite tests passed; the 14 default tests overlap those.
+The offscreen tests still use GPUI's headless Vulkan renderer; no real
+greetd/PAM, protected physical presentation, keyboard layout switch, account
+switch, or Lock/Unlock was attempted. The production entrypoint remains
+fail-closed. Existing compositor issues remain open for those interfaces.
+
+Final captures (test fixtures, not production screen captures):
+```text
+5ddccfdecc22e3546d731945382389027396eca5fc1349e6845d975bb92cffdb  appearance-Lock-dark.png
+25fb38f79b593d68928e3fe9c65c44b3ae1336b2b22c238d94bc89ad3f09cd4a  appearance-Lock-host-fallback.png
+25fb38f79b593d68928e3fe9c65c44b3ae1336b2b22c238d94bc89ad3f09cd4a  appearance-Lock-light.png
+20ae285f710fc3aa8bfdacbe5965347b413caa415b177d6aae4a26c7ada7c6ba  appearance-Login-dark.png
+8491c7e182f56feec757954201364dac0551bea4699fbff49723a5c88c264331  appearance-Login-host-fallback.png
+8491c7e182f56feec757954201364dac0551bea4699fbff49723a5c88c264331  appearance-Login-light.png
+0431e01546ba93b06732e8d000838f4fe1bc5a24c806ef52b1b3dc51acff968d  appearance-account-b.png
+e6d30d43b59eb06a2901ab15564053ef9ff1d64d2107d79bfa262cb2eaf6d150  appearance-picker-green.png
+3859b118b2d2841dda5168dc85bc4791cef6654f85414a9e70de01cedd581aa5  appearance-picker-purple.png
+28128528116a29fe6bf7312b7c81bf2fade7a8813f845963127b760a54e1d1c7  avatar-picker.png
+e98c43a67ae16a88ec967cdb3ec131ebb61b087f53c4f5d761af5c67fb0a31e9  avatar-predecoded.png
+4360bdaaa645569c1a29cce9217211f349d6db1ad6d01a20b33cae3a7da17fe9  keyboard-Lock-picker.png
+61971774df519c2c4c162ea37ef97707165bdaaaefe363dc9fcb07286a47923b  keyboard-Lock-selected.png
+4360bdaaa645569c1a29cce9217211f349d6db1ad6d01a20b33cae3a7da17fe9  keyboard-Login-picker.png
+61971774df519c2c4c162ea37ef97707165bdaaaefe363dc9fcb07286a47923b  keyboard-Login-selected.png
+9dacb87c7b1ff9c12e257c8586f732d12395e0596270a863e581472414323d6d  live-clock-12h-tiny-next-minute.png
+b82dc68f48d2ff18d913d9acb04b7a2ecc8d66ddc7f6ba9ca1d9fd471e78ac90  live-clock-12h-tiny.png
+2c2519c9d894b14f9c12ab5b834daad54c915cec75c120aeae2a552d49d37d62  live-clock-24h-next-minute.png
+3b5a98e4c5cb27389b20aadb6c26757f098c3fdd146251b07451bd12e9846c6c  live-clock-24h.png
+da38b120d21fdada6d197b3ae5434bda10ca62f9465938ad20dd1290167fc0b7  localization-clock-ru.png
+50aa709d69437638458466e3550331fa45907adb59414e1245460c8a7b124fc7  localization-login-en.png
+50aa709d69437638458466e3550331fa45907adb59414e1245460c8a7b124fc7  localization-login-fallback.png
+f89a6bca782a38ae6426a2f6316194e7beae0e001a93beddf7369b1b9a80005d  localization-login-ru.png
+e75aedbca839682248e00485a91e8da400b545a830f91912f41157458563243c  localization-sessions-ru.png
+49b91d6ed25e23d8a8b94289afd81049b018b93199e6240ed6c6887dac002546  localization-users-ru.png
+34ab00415bcc3e289c02dc6f52d60093bdba5f211b8212af57edb9ec78c21b68  lock-clock-return.png
+34ab00415bcc3e289c02dc6f52d60093bdba5f211b8212af57edb9ec78c21b68  lock-clock.png
+bcacf3299cb86ddeb914317bfe2f9d3e0c882068d8fb657a96fa4628f76bf5e5  lock-dark.png
+197e133e266077e81e8ae9055f5e57617c23f6886b4376b2e13178827bb41fc8  lock-disconnected.png
+ec20cef7b1f9eb7fa6ba935d7adc9eaa36c857a3a11bdda8fd11b0fd9ace7603  lock-short.png
+a1b67400c1aacf46a74050c55c9972eb042fbdab1f93f5529d23d60b319757ca  lock-tiny-scrolled.png
+0ce778ae72c4e88e6cf30656f04c138ef9b9904644fd942033a11fa115372b13  lock-tiny.png
+127f5d13af1469547672e90f7d35d703b0f90527e642ff4766e03b5299075eea  lock-verifying.png
+4be5b12b223ea4935413999c21d9adadd4d066e494f1e4b7404ef5e91c9236d8  login-account-picker-selected.png
+5350e02e45777be5614afa7fe2c536f1659705e400cbbcbb5e3fdf665e48bb20  login-account-picker-selection-moved.png
+0bb8a9e939b21a8ef66e1beb0daaa4df64b98b58ac39b0fb27d8d1f811c1f63e  login-account-picker-tiny-scrolled.png
+c2a9b86f25701c3125fd67362e917007f3027ceab944e970767bbf2350fef1fd  login-account-picker-tiny.png
+a7687ccbcc30fea34519a47f4abca9cb50689f31a5015657de059395bf3e0770  login-account-picker.png
+db1f60449315f13454877f78bf02967b61a120b702072af654bfbf76397f0290  login-clock.png
+899093ae0fe723122ad5e600eaf646344f0a5561ba1428686b283a69a06eda6e  login-compact.png
+c9e64072c001965b8b6a7043e8100ec364c761c2eeb11db5d3c314ea7c047d65  login-empty-sessions.png
+a9573cce88a875f2b935b1fb55aec968a73fdebae1c126d59e473ad19a48aba4  login-handoff-pending.png
+09262073b3423e1f69856730fe5f54a5865231642a46029829de6ce925b52bee  login-large-text.png
+4ce2f28db57bf66ec1b1b27db36b648de0dab99b59257f90f02fcce353d7b0d7  login-light.png
+34b66e35807badd23ac71b3600af069d61d669ab54cc92fbd7b2931480b1c59b  login-session-picker-selected.png
+a867a0a5ee7d9668dc068450ddcda2f288acf0a3ee34421d7379bc47e9ce7f9a  login-session-picker-selection-moved.png
+b3bdfef858ee54aa03f3150f419c306c3c58c533ea1cefcac64da25c2a7d1c36  login-session-picker.png
+ff983293f2b33c27f4b8890add02a3561af72b60439bc30e23ce2ca75e900020  login-waiting.png
+9af7ddaba1ba531cca921c8db240093726aa92861dbb8df22d22e61cec3359c8  motion-incoming-end.png
+1fdce574382ea7479a124d1c9f27c63f6c6afefa1823aa35e7800616ffae284f  motion-incoming-middle.png
+7f710a2c1f0cda7b344f2d24da644f97bb40acf64e1eb76d2ae161e2f860cf59  motion-incoming-start.png
+34ab00415bcc3e289c02dc6f52d60093bdba5f211b8212af57edb9ec78c21b68  navigation-Lock-clock.png
+5ccd6d5f7dd2f56bbaaba70ed5eea9c85684a5a50a117cb45b547ef819b93e3f  navigation-Lock-revealed.png
+34ab00415bcc3e289c02dc6f52d60093bdba5f211b8212af57edb9ec78c21b68  navigation-Login-clock.png
+5c8c0f104ecde60f8ba4270c213886f4965b2f27833921ae753b05b0b273ceac  navigation-Login-revealed.png
+bf000d05bfc17e95a916df13d2eebb3b47700c0d5432db03f1c510562c7da291  navigation-login-selected.png
+238e6fa2dfc504d0bf32151fdfbf99893d9cf64fcf7c907e859075d274046782  navigation-login-users.png
+5458ab3c8881863829147e68e4645d6d22b563cfd30157730c1739b9c36be91a  picker-keyboard-back.png
+1c2cfe068108c4994c86ed7935723af5acf6ddab69924d98326d2ac830a7485e  picker-keyboard-end.png
+9d9241daaf06839a1be51d6c14c7a6b4715ce1a3bdbc962ebefc8d628c616705  surface-hidpi.png
+00cc7002fa29eb4a836b1f0ba97fa21694ac5654665d483162c33a4368361245  surface-portrait.png
+94b83434e6645a2b20721abc4b45ee4def6ba7fe424f953674e717cd2b7df516  surface-short-updated.png
+69dff55053c3a1ae258abf9a69f5e2ae36576de521e94dbd876d4813edc260fe  surface-short.png
+```

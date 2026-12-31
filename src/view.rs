@@ -11,8 +11,8 @@ use crate::model::{DisplayPhase, Layout, Mode, Navigation, Picker, Presentation,
 use crate::motion::{MotionPreference, StageMotion};
 use crate::picker_focus::PickerFocus;
 use gpui::{
-    AnyElement, Context, EventEmitter, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    Subscription, Task, Window, div, prelude::*, px, svg,
+    AnyElement, Context, ElementId, EventEmitter, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, Render, Subscription, Task, WeakFocusHandle, Window, div, prelude::*, px, svg,
 };
 use lawn_toolkit::base::locale::Locale;
 use lawn_toolkit::ui::{
@@ -32,6 +32,8 @@ pub struct AuthView {
     scroll: ScrollView,
     navigation_focus: Option<FocusHandle>,
     navigation_observer: Option<Subscription>,
+    navigation_focus_repair: Option<Subscription>,
+    navigation_focus_candidate: Option<WeakFocusHandle>,
     revision: u64,
     restore_focus: bool,
     picker_focus: PickerFocus,
@@ -102,6 +104,8 @@ impl AuthView {
             scroll: ScrollView::new(),
             navigation_focus: None,
             navigation_observer: None,
+            navigation_focus_repair: None,
+            navigation_focus_candidate: None,
             revision: 0,
             restore_focus: false,
             picker_focus: PickerFocus::default(),
@@ -217,6 +221,28 @@ impl AuthView {
     pub fn with_navigation(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(false);
         focus.focus(window, cx);
+        // GPUI reports logical focus loss even on an inactive window. Restore
+        // only a vanished Auth descendant, never a deliberate blur, external
+        // focus change, or removal of the whole view. The render entry below
+        // remembers the old leaf weakly so we can distinguish these cases.
+        self.navigation_focus_repair = Some(cx.on_focus_lost(window, |view, window, cx| {
+            let (Some(root), Some(old)) = (
+                &view.navigation_focus,
+                view.navigation_focus_candidate.take(),
+            ) else {
+                return;
+            };
+            let disappeared = old.upgrade().is_none_or(|old| !old.is_rendered(window));
+            let replacement = window
+                .focused(cx)
+                .is_some_and(|current| current.is_rendered(window));
+            if disappeared
+                && !replacement
+                && window.focus_lost_restore_target(cx).as_ref() == Some(root)
+            {
+                root.focus(window, cx);
+            }
+        }));
         self.navigation_focus = Some(focus);
         let handle = window.window_handle();
         // Toolkit Root owns Tab/Shift-Tab. Observe the resolved keystroke to
@@ -306,7 +332,7 @@ impl AuthView {
         id: &'static str,
         label: String,
         action: Navigation,
-        _window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Button {
         let revision = self.revision;
@@ -320,7 +346,17 @@ impl AuthView {
         // translated labels at fractional/high DPI. This is a Base Button
         // with the same semantic roles and intrinsic GPUI text layout;
         // constrain width only to the available container.
-        Button::new(id)
+        // GPUI retains activation state by element ID. Bind each gesture
+        // to its painted snapshot, but keep the separate focus handle stable
+        // when the host updates labels within the same stage.
+        let focus = window
+            .use_keyed_state((ElementId::from(id), "navigation-focus"), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        Button::new((id, revision))
+            .track_focus(&focus)
             .disabled(disabled)
             .accessibility_label(label.clone())
             .max_w_full()
@@ -424,6 +460,15 @@ impl Render for AuthView {
                 focus.focus(window, cx);
             }
         }
+        // Capture focus in the previous rendered Auth subtree before any
+        // removed row/control loses its handle during this frame. A host
+        // blur or focus move outside Auth leaves no candidate.
+        self.navigation_focus_candidate = focus.as_ref().and_then(|root| {
+            window
+                .focused(cx)
+                .filter(|focused| root.contains(focused, window))
+                .map(|focused| focused.downgrade())
+        });
         let clock = self.presentation.screen == Screen::Clock;
         let clock_description = if clock && focus.is_some() {
             let (time, date) = self.clock_labels();
@@ -433,8 +478,16 @@ impl Render for AuthView {
         };
         let opacity = self.motion.frame(window, cx);
         let content = self.render_content(window, cx);
+        // Clock's entire root is one click target. Retire any partial press
+        // when its host revision changes; non-clock roots remain stable so
+        // the scroll/container state is not reset for display-only updates.
+        let navigation_id = if clock {
+            ElementId::from(("auth-navigation-root", revision))
+        } else {
+            ElementId::from("auth-navigation-root")
+        };
         div()
-            .id("auth-navigation-root")
+            .id(navigation_id)
             .size_full()
             .when_some(focus, |el, focus| {
                 el.track_focus(&focus)
@@ -446,6 +499,9 @@ impl Render for AuthView {
                             let selected = match picker {
                                 Picker::Accounts => view.presentation.accounts.selected(),
                                 Picker::Sessions => view.presentation.sessions.selected(),
+                                Picker::KeyboardLayouts => {
+                                    view.presentation.keyboard_layouts.selected()
+                                }
                             };
                             if !event.keystroke.modifiers.modified()
                                 && view.picker_focus.move_focus(
@@ -579,6 +635,10 @@ impl AuthView {
             let (title, choices) = match picker {
                 Picker::Accounts => (tr("Choose a user"), &self.presentation.accounts),
                 Picker::Sessions => (tr("Choose a session"), &self.presentation.sessions),
+                Picker::KeyboardLayouts => (
+                    tr("Choose keyboard layout"),
+                    &self.presentation.keyboard_layouts,
+                ),
             };
             // Host-supplied choices, not a group of form controls. Reuse
             // Toolkit Button, Avatar and check glyph. No independent palette
@@ -610,9 +670,10 @@ impl AuthView {
                 let action = Navigation::Choose { picker, index };
                 let revision = self.revision;
                 let mut row =
-                    Button::new(gpui::SharedString::from(format!(
-                        "auth-picker-row-{picker:?}-{index}"
-                    )))
+                    Button::new(ElementId::NamedInteger(
+                        format!("auth-picker-row-{picker:?}-{index}").into(),
+                        revision,
+                    ))
                     .accessibility_label(label.clone())
                     .when(selected, |el| el.aria_description(tr("Selected")))
                     .disabled(!self.can_navigate(action))
@@ -950,12 +1011,36 @@ impl AuthView {
                 cx,
             ));
         }
-        if let Some(keyboard) = &self.presentation.keyboard_label {
+        if self.presentation.keyboard_layouts.is_available() {
+            let label = self
+                .presentation
+                .keyboard_label()
+                .map(str::to_owned)
+                .unwrap_or_else(|| tr("Choose keyboard layout"));
             choices = choices.child(
-                button_with_state("auth-keyboard-choice", keyboard.clone(), true, window, cx)
-                    .max_w_full()
-                    .min_w_0()
-                    .accessibility_label(tr("Keyboard layout")),
+                self.navigation_button(
+                    "auth-keyboard-choice",
+                    label.clone(),
+                    Navigation::Open(Picker::KeyboardLayouts),
+                    window,
+                    cx,
+                )
+                .accessibility_label(tr("Keyboard layout"))
+                .aria_description(label),
+            );
+        } else if let Some(keyboard) = self.presentation.keyboard_label() {
+            // A read-only active layout remains visible, never actionable.
+            choices = choices.child(
+                button_with_state(
+                    "auth-keyboard-choice",
+                    keyboard.to_owned(),
+                    true,
+                    window,
+                    cx,
+                )
+                .max_w_full()
+                .min_w_0()
+                .accessibility_label(tr("Keyboard layout")),
             );
         }
 
@@ -1004,3 +1089,7 @@ impl AuthView {
 #[cfg(all(test, feature = "visual-capture"))]
 #[path = "clock_view_tests.rs"]
 mod clock_view_tests;
+
+#[cfg(all(test, feature = "visual-capture"))]
+#[path = "lifecycle_view_tests.rs"]
+mod lifecycle_view_tests;

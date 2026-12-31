@@ -75,6 +75,7 @@ mod tests {
             sessions: ChoiceList::default(),
             picker: None,
             keyboard_label: None,
+            keyboard_layouts: ChoiceList::default(),
         }
     }
 
