@@ -38,7 +38,12 @@ compatibility with the compositor's embedded UI.
    logical output configuration, routes only appropriate input, and controls
    what becomes visible. Multi-output hotplug, scaling, and resize remain
    host-owned. The existing native secure path remains the fallback.
-3. Existing authority supplies prompt and display state; the external view
+3. The host chooses an ambient clock screen or the conversation screen.
+   A reveal gesture requests only the latter; it never authenticates or
+   forwards the reveal key as the first credential character. Return to the
+   clock retires the visible credential editor and does not unlock. The same
+   compositor-owned background stays in place through both states.
+   Existing authority supplies prompt and display state; the external view
    provides only interaction requests specific to that conversation. Secure
    credential handling requires an independently reviewed channel and editor;
    this stage implements neither. No UI success/permission assertion is

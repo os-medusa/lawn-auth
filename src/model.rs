@@ -20,6 +20,14 @@ impl Mode {
     }
 }
 
+/// Host-selected presentation stage. This is independent of authentication
+/// progress and confers no permission to authenticate or unlock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Clock,
+    Authentication,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayPhase {
     Waiting,
@@ -47,6 +55,7 @@ impl DisplayPhase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Presentation {
     pub mode: Mode,
+    pub screen: Screen,
     pub phase: DisplayPhase,
     pub display_name: String,
     pub initials: String,
@@ -57,9 +66,16 @@ pub struct Presentation {
 }
 
 impl Presentation {
+    pub fn shows_field(&self) -> bool {
+        self.screen == Screen::Authentication && self.phase.shows_field()
+    }
+
+    pub fn account_choices(&self) -> bool {
+        self.screen == Screen::Authentication && self.mode.account_choices()
+    }
+
     pub fn session_label(&self) -> Option<&str> {
-        self.mode
-            .session_choices()
+        (self.screen == Screen::Authentication && self.mode.session_choices())
             .then(|| self.session_label.as_deref())
             .flatten()
     }
@@ -73,6 +89,13 @@ impl Presentation {
         self.time = bounded_label(&self.time, 32);
         self.session_label = self.session_label.map(|s| bounded_label(&s, 48));
         self.keyboard_label = self.keyboard_label.map(|s| bounded_label(&s, 24));
+        // The clock stage needs no account or credential metadata.
+        if self.screen == Screen::Clock {
+            self.display_name.clear();
+            self.initials.clear();
+            self.session_label = None;
+            self.keyboard_label = None;
+        }
         self
     }
 }
@@ -98,7 +121,6 @@ pub struct Layout {
     pub panel_width: f32,
     pub compact: bool,
     pub scroll: bool,
-    pub show_clock: bool,
 }
 
 impl Layout {
@@ -107,14 +129,12 @@ impl Layout {
         let width = finite(width);
         let height = finite(height);
         let scale = (finite(font_size) / 12.).max(1.);
-        let compact = width < 520. || height < 560. * scale;
+        let compact = width < 520. || height < 460. * scale;
         let padding = if compact { 12. } else { 24. };
         Self {
             panel_width: (width - 2. * padding).clamp(0., 320. * scale),
             compact,
-            scroll: height < 570. * scale,
-            // Decorative clock is the first element dropped on short outputs.
-            show_clock: height >= 460. * scale,
+            scroll: height < 430. * scale,
         }
     }
 }
@@ -157,9 +177,9 @@ mod tests {
     #[test]
     fn small_height_or_large_text_prioritizes_the_panel_and_scrolls() {
         let short = Layout::for_surface(1366., 320., 12.);
-        assert!(short.scroll && short.compact && !short.show_clock);
+        assert!(short.scroll && short.compact);
         let large = Layout::for_surface(880., 620., 24.);
-        assert!(large.scroll && !large.show_clock);
+        assert!(large.scroll);
     }
 
     #[test]
@@ -173,6 +193,7 @@ mod tests {
     fn lock_ignores_even_a_supplied_session_label() {
         let p = Presentation {
             mode: Mode::Lock,
+            screen: Screen::Authentication,
             phase: DisplayPhase::Prompt,
             display_name: String::new(),
             initials: String::new(),
@@ -182,5 +203,28 @@ mod tests {
             keyboard_label: None,
         };
         assert_eq!(p.session_label(), None);
+    }
+    #[test]
+    fn clock_stage_discards_account_metadata_and_never_exposes_fields() {
+        for mode in [Mode::Login, Mode::Lock] {
+            let model = Presentation {
+                mode,
+                screen: Screen::Clock,
+                phase: DisplayPhase::Prompt,
+                display_name: "Example".into(),
+                initials: "E".into(),
+                date: "Thursday".into(),
+                time: "15:56".into(),
+                session_label: Some("Lawn".into()),
+                keyboard_label: Some("US".into()),
+            }
+            .bounded();
+            assert!(!model.shows_field());
+            assert!(!model.account_choices());
+            assert!(model.session_label().is_none());
+            assert!(model.display_name.is_empty() && model.initials.is_empty());
+            assert!(model.keyboard_label.is_none());
+            assert_eq!(model.time, "15:56");
+        }
     }
 }

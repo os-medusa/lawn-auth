@@ -47,3 +47,40 @@ c2358f02e882e8a653d07466624892bf5356d341947c1f9b70619e5705df8a05  login-large-te
 a098c195eaca8709c50d69705cab6fe4c8494cdfc2eef1287d63429fbad511ae  login-light.png
 b3067f353efc2a5d4bf90e5b318adf20f52f961aad41a6b53f19d72b1982544e  login-waiting.png
 ```
+
+## Clock-first presentation refinement — 2026-12-31
+
+Following the initial Stage 1 snapshot, Login and Lock now share an ambient
+Clock stage and an Authentication stage. The clock stage drops all account
+labels and does not mount an input field. The panel stage no longer displays
+the clock. A presentation update from the future host alone changes stage;
+these tests exercise updates in the isolated fixture, not real key routing.
+The contract and real Wallpaper/Lock behavior remain unapproved/unverified.
+
+- `cargo fmt --all -- --check` and `cargo check --locked --features ui --all-targets`: passed.
+- `cargo test --locked`: 9 passed (7 model, 2 actual CLI).
+- `cargo test --locked --features visual-capture --all-targets`: 9 passed, 1 renderer fixture ignored as designed.
+- Explicit offscreen capture: passed, 10 scenario windows, 14 images including
+  Login Clock, Lock Clock, panel reveal, return to Clock and tiny scroll.
+- Lock Clock before reveal and after return is pixel-identical in this fixture;
+  Clock versus panel is different. Clock discards supplied account metadata.
+- Independent read-only review found no material issue in the refinement.
+  No real authentication, unlock, or transition has been attempted.
+
+Updated screenshots:
+```text
+ebb365b06ee89047c56d13600ae3af22b13508a5b1ec6f794554b38be324499b  lock-clock-return.png
+ebb365b06ee89047c56d13600ae3af22b13508a5b1ec6f794554b38be324499b  lock-clock.png
+bff9473d238b4bdfccba21cc99c9f3a56d695ce6fc07429d55629dbdb8ca11c4  lock-dark.png
+197e133e266077e81e8ae9055f5e57617c23f6886b4376b2e13178827bb41fc8  lock-disconnected.png
+e70a69b432e5b1e30eec6c4edb0f1f2d0e4596c520ac6525a90495a9ffcf0519  lock-short.png
+008ac284ef159b9354780a51775822760e5d5b6e8487401b9eed0c913f408dca  lock-tiny-scrolled.png
+fdebc0e5609fe241d6c066d44aeda1b38e1be96ce7ac0270d30a70df77370937  lock-tiny.png
+6570091fcdbb30e55fbc857f3981f38fb132a8a4048e7d7f9445392d55514f9c  lock-verifying.png
+08b20db57eba24dfe5fcc16e9383ea5a833b8b9e9fa0129f5f32b572d2cabfed  login-clock.png
+9502fc30cde51ffd416b2864d923e72dfe365c1eed8b74ed228c52e420106dcf  login-compact.png
+4645551adaa52de2d4e17a50ee1a4561b2598897f1a01e7aa9a1ba85703cf530  login-handoff-pending.png
+c2358f02e882e8a653d07466624892bf5356d341947c1f9b70619e5705df8a05  login-large-text.png
+3319b232c6b72e7a3806c406fa0d971fac8e3c5acd691330187344e5a7994047  login-light.png
+27029ea3aa3c3d6db526ca33cf327c9b5ee7687915f1ff55294cfb76a6eda743  login-waiting.png
+```

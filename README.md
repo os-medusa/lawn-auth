@@ -23,6 +23,12 @@ Lawn Compositor (secure scene, output, input, transition owner)
 lawn-auth (Login/Lock presentation, shared Toolkit UI)
 ```
 
+Login and Lock share two separately rendered presentation stages: a clock
+and date on the host-owned background, followed by the account/conversation
+panel. The clock stage discards account labels and never mounts an editor.
+Only a host-supplied update changes the stage; the fixture emulates display
+updates, not wake, login, or unlock.
+
 The presentation accepts only display information: selected account label and
 avatar initials, localized date/time, choice labels and the current display
 phase. It has no credential buffer, success/result channel or session-control

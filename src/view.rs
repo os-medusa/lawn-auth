@@ -4,7 +4,7 @@
 //! an authentication response. An editor remains disabled until an approved
 //! secure presentation/credential contract is integrated.
 
-use crate::model::{DisplayPhase, Layout, Mode, Presentation};
+use crate::model::{DisplayPhase, Layout, Mode, Presentation, Screen};
 use gpui::{
     AppContext, Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px,
 };
@@ -21,15 +21,22 @@ use lawn_toolkit::{
 
 pub struct AuthView {
     presentation: Presentation,
-    field: Entity<FieldFrame<InputMode>>,
+    field: Option<Entity<FieldFrame<InputMode>>>,
     scroll: ScrollView,
 }
 
 impl AuthView {
-    pub fn new(presentation: Presentation, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(presentation: Presentation, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self {
+            presentation: presentation.bounded(),
+            field: None,
+            scroll: ScrollView::new(),
+        }
+    }
+
+    fn mount_field(window: &mut Window, cx: &mut Context<Self>) -> Entity<FieldFrame<InputMode>> {
         // An empty, permanently disabled Toolkit editor is paint-only here.
-        // A production secure editor must be separately reviewed; the view
-        // never reads its contents or subscribes to changes.
+        // A production secure editor must be separately reviewed.
         let editor = cx.new(|cx| {
             let mut input = InputState::new(window, cx)
                 .placeholder(tr("Password"))
@@ -37,12 +44,7 @@ impl AuthView {
             input.set_disabled(true, cx);
             input
         });
-        let field = cx.new(|cx| FieldFrame::input(&editor, tr("Password"), cx));
-        Self {
-            presentation: presentation.bounded(),
-            field,
-            scroll: ScrollView::new(),
-        }
+        cx.new(|cx| FieldFrame::input(&editor, tr("Password"), cx))
     }
 
     /// Update display-only state. Mode is selected when the host mounts the
@@ -53,6 +55,12 @@ impl AuthView {
         }
         let next = next.bounded();
         if self.presentation != next {
+            if self.presentation.screen != next.screen {
+                self.scroll = ScrollView::new();
+            }
+            if !next.shows_field() {
+                self.field = None;
+            }
             self.presentation = next;
             cx.notify();
         }
@@ -92,6 +100,62 @@ impl Render for AuthView {
         let spacing = t.spacing;
         let radius = t.radius;
         let typography = t.typography.clone();
+        if self.presentation.screen == Screen::Clock {
+            // No pod, account metadata, credential editor or choices are mounted
+            // on the ambient screen. The host decides when to expose the panel.
+            // Foreground contrast against the shared wallpaper needs the future
+            // host contract; there is deliberately no backdrop loaded here.
+            let clock_size = (typography.xl.size * 4.8)
+                .min(viewport.width * 0.20)
+                .min(viewport.height * 0.23)
+                .max(px(1.));
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .p(spacing.lg)
+                .gap(spacing.md)
+                .font_family(typography.sans)
+                .text_color(colors.foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(spacing.sm)
+                        .child(
+                            div()
+                                .max_w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(clock_size)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.presentation.time.clone()),
+                        )
+                        .child(
+                            div()
+                                .max_w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(typography.lg.size * 1.2)
+                                .child(self.presentation.date.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(typography.sm.size)
+                        .text_color(colors.muted_foreground)
+                        .child(tr("Press any key or click to continue")),
+                )
+                .into_any_element();
+        }
         let phase = self.presentation.phase;
         let mode = self.presentation.mode;
         let caption = tr(match mode {
@@ -105,12 +169,12 @@ impl Render for AuthView {
             .flex()
             .flex_col()
             .items_center()
-            .gap(if layout.show_clock {
+            .gap(if !layout.compact {
                 spacing.md
             } else {
                 spacing.sm
             })
-            .p(if layout.show_clock {
+            .p(if !layout.compact {
                 spacing.xl
             } else {
                 spacing.lg
@@ -124,7 +188,7 @@ impl Render for AuthView {
                 "auth-account-avatar",
                 self.presentation.display_name.clone(),
                 &self.presentation.initials,
-                if !layout.show_clock {
+                if layout.scroll {
                     48.
                 } else if layout.compact {
                     60.
@@ -164,8 +228,11 @@ impl Render for AuthView {
                     .child(status),
             );
 
-        if phase.shows_field() {
-            pod = pod.child(div().w_full().child(self.field.clone()));
+        if self.presentation.shows_field() {
+            if self.field.is_none() {
+                self.field = Some(Self::mount_field(window, cx));
+            }
+            pod = pod.child(div().w_full().child(self.field.as_ref().unwrap().clone()));
             pod = pod.child(
                 button_with_state(
                     "auth-submit-unavailable",
@@ -216,7 +283,7 @@ impl Render for AuthView {
                     .accessibility_label(tr("Session choice")),
             );
         }
-        if mode.account_choices() {
+        if self.presentation.account_choices() {
             choices = choices.child(
                 button_with_state("auth-account-choice", tr("Switch user"), true, window, cx)
                     .accessibility_label(tr("Switch user")),
@@ -229,40 +296,10 @@ impl Render for AuthView {
             );
         }
 
-        // Clock is separately grouped so it remains legible over a host-owned
-        // background. Short outputs prioritize the pod and retain scroll access
-        // to choice buttons. No fullscreen wallpaper or background renderer.
-        let clock = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_center()
-            .max_w_full()
-            .rounded(radius.xl)
-            .bg(colors.surface)
-            .px(spacing.xxl)
-            .py(spacing.lg)
-            .child(
-                div()
-                    .max_w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(typography.lg.size)
-                    .text_color(colors.muted_foreground)
-                    .child(self.presentation.date.clone()),
-            )
-            .child(
-                div()
-                    .text_size(typography.xl.size * if layout.compact { 2.5 } else { 3.5 })
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.surface_foreground)
-                    .child(self.presentation.time.clone()),
-            );
-        let padding = if !layout.show_clock {
+        // Conversation stage has only the account pod and available choices.
+        // Short outputs retain scroll access to the bottom controls.
+        let padding = if layout.compact {
             spacing.sm
-        } else if layout.compact {
-            spacing.lg
         } else {
             spacing.xxl
         };
@@ -271,7 +308,7 @@ impl Render for AuthView {
             .flex()
             .flex_col()
             .items_center()
-            .gap(if layout.show_clock {
+            .gap(if !layout.compact {
                 spacing.lg
             } else {
                 spacing.sm
@@ -280,7 +317,6 @@ impl Render for AuthView {
             .font_family(typography.sans)
             .text_size(typography.md.size)
             .text_color(colors.foreground)
-            .when(layout.show_clock, |el| el.child(clock))
             .child(
                 div()
                     .w_full()

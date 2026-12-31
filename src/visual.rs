@@ -3,7 +3,7 @@
 //! no greetd connection and no interactive credentials.
 
 use crate::{
-    model::{DisplayPhase, Mode, Presentation},
+    model::{DisplayPhase, Mode, Presentation, Screen},
     view::AuthView,
 };
 use gpui::{
@@ -43,6 +43,7 @@ impl Render for Fixture {
 fn sample(mode: Mode, phase: DisplayPhase) -> Presentation {
     Presentation {
         mode,
+        screen: Screen::Authentication,
         phase,
         display_name: "Alex Doe".into(),
         initials: "AD".into(),
@@ -169,7 +170,11 @@ fn capture_ui() {
         let captured_view = fixture_view.clone();
         let handle = app
             .open_window(size(px(width), px(height)), move |w, cx| {
-                let view = cx.new(|cx| AuthView::new(sample(mode, DisplayPhase::Waiting), w, cx));
+                let mut initial = sample(mode, DisplayPhase::Waiting);
+                if matches!(name, "login-light" | "lock-dark") {
+                    initial.screen = Screen::Clock;
+                }
+                let view = cx.new(|cx| AuthView::new(initial, w, cx));
                 view.update(cx, |view, cx| {
                     let other = if mode == Mode::Login {
                         Mode::Lock
@@ -177,7 +182,9 @@ fn capture_ui() {
                         Mode::Login
                     };
                     assert!(!view.update_presentation(sample(other, phase), cx));
-                    assert!(view.update_presentation(sample(mode, phase), cx));
+                    if !matches!(name, "login-light" | "lock-dark") {
+                        assert!(view.update_presentation(sample(mode, phase), cx));
+                    }
                 });
                 captured_view.replace(Some(view.clone()));
                 cx.new(|_| Fixture { view })
@@ -191,14 +198,63 @@ fn capture_ui() {
                 .unwrap();
             app.run_until_parked();
         }
+        let mut initial_clock = None;
+        if matches!(name, "login-light" | "lock-dark") {
+            let clock = app.capture_screenshot(handle.into()).unwrap();
+            assert_eq!(
+                clock.dimensions(),
+                ((width * scale) as u32, (height * scale) as u32)
+            );
+            let clock_name = if mode == Mode::Login {
+                "login-clock"
+            } else {
+                "lock-clock"
+            };
+            clock.save(root.join(format!("{clock_name}.png"))).unwrap();
+            // Model a host presentation update only. No keyboard event,
+            // credential response, or auth transition is sent to any service.
+            let view = fixture_view.borrow().as_ref().unwrap().clone();
+            app.update(|cx| {
+                assert!(view.update(cx, |view, cx| {
+                    view.update_presentation(sample(mode, phase), cx)
+                }))
+            });
+            app.run_until_parked();
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+            let revealed = app.capture_screenshot(handle.into()).unwrap();
+            assert_ne!(clock.as_raw(), revealed.as_raw());
+            initial_clock = Some(clock);
+        }
         let rgba = app.capture_screenshot(handle.into()).unwrap();
         assert_eq!(
             rgba.dimensions(),
             ((width * scale) as u32, (height * scale) as u32)
         );
-        let sample = rgba.get_pixel(rgba.width() - 4, rgba.height() - 4);
-        assert_eq!(sample[0] < 100, dark);
+        let corner = rgba.get_pixel(rgba.width() - 4, rgba.height() - 4);
+        assert_eq!(corner[0] < 100, dark);
         rgba.save(root.join(format!("{name}.png"))).unwrap();
+        if name == "lock-dark" {
+            let view = fixture_view.borrow().as_ref().unwrap().clone();
+            let mut next = sample(mode, DisplayPhase::Prompt);
+            next.screen = Screen::Clock;
+            app.update(|cx| {
+                assert!(view.update(cx, |view, cx| view.update_presentation(next, cx)))
+            });
+            app.run_until_parked();
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+            let returned = app.capture_screenshot(handle.into()).unwrap();
+            assert_ne!(returned.as_raw(), rgba.as_raw());
+            assert_eq!(
+                returned.as_raw(),
+                initial_clock.as_ref().unwrap().as_raw(),
+                "returning to clock restores the same clock-only presentation"
+            );
+            returned.save(root.join("lock-clock-return.png")).unwrap();
+        }
         if name == "lock-tiny" {
             let view = fixture_view.borrow().as_ref().unwrap().clone();
             let offset =
