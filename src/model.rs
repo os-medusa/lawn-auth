@@ -234,13 +234,32 @@ impl Layout {
         let width = finite(width);
         let height = finite(height);
         let scale = (finite(font_size) / 12.).max(1.);
-        let compact = width < 520. || height < 460. * scale;
+        let compact = width < 520. * scale || height < 460. * scale;
         let padding = if compact { 12. } else { 24. };
         Self {
             panel_width: (width - 2. * padding).clamp(0., 320. * scale),
             compact,
-            scroll: height < 430. * scale,
+            scroll: height < 430. * scale || (width < 280. * scale && height < 560. * scale),
         }
+    }
+
+    /// Bound the clock display for both narrow portrait and short landscape
+    /// surfaces. In particular a localized 12-hour clock is wider than HH:MM.
+    /// The normal text layout still provides final clipping protection.
+    pub fn clock_font_size(
+        width: f32,
+        height: f32,
+        preferred: f32,
+        padding: f32,
+        time: &str,
+    ) -> f32 {
+        let count = time.chars().count().max(1) as f32;
+        let available = (width - padding * 2.).max(0.);
+        preferred
+            .min(width * 0.20)
+            .min(height * 0.23)
+            .min(available / (count * 0.70))
+            .max(1.)
     }
 }
 
@@ -459,5 +478,15 @@ mod tests {
         p.screen = Screen::Clock;
         assert!(p.allows_navigation(Navigation::Reveal));
         assert!(!p.allows_navigation(Navigation::Back));
+    }
+    #[test]
+    fn narrow_and_localized_clock_layouts_are_bounded() {
+        assert!(Layout::for_surface(180., 470., 12.).scroll);
+        assert!(Layout::for_surface(680., 560., 20.).compact);
+        let short = Layout::clock_font_size(320., 500., 100., 12., "15:56");
+        let long = Layout::clock_font_size(320., 500., 100., 12., "11:56 PM");
+        assert!(long < short);
+        assert!(long * 8. * 0.70 <= 296.001);
+        assert!(Layout::clock_font_size(1280., 200., 100., 12., "15:56") <= 46.);
     }
 }

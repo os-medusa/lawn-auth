@@ -2996,6 +2996,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lawn-locale-icu"
+version = "0.1.0"
+source = "git+https://github.com/os-medusa/lawn-toolkit?branch=main#85f7dcd1fc710a57471da3f6140fc446ff237be4"
+dependencies = [
+ "pkg-config",
+]
+
+[[package]]
 name = "lawn-toolkit"
 version = "0.1.0"
 source = "git+https://github.com/os-medusa/lawn-toolkit?branch=main#85f7dcd1fc710a57471da3f6140fc446ff237be4"
@@ -3013,6 +3021,7 @@ dependencies = [
  "icu_segmenter",
  "image",
  "kurbo",
+ "lawn-locale-icu",
  "libc",
  "linked-hash-map",
  "md-5",

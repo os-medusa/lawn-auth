@@ -58,6 +58,10 @@ cargo check --locked --features ui --all-targets
 cargo run --locked -- --help
 ```
 
+The optional UI build needs the platform ICU development library and pkg-config
+(for example ICU on Arch or libicu-dev on Debian), using Toolkit's existing
+native-locale feature. The default binary remains dependency-free.
+
 The tiny default binary has no GUI dependencies because the production
 presentation transport has not been agreed. The `ui` feature builds the
 shared renderer. The renderer uses Lawn Toolkit's current semantic tokens,
@@ -89,5 +93,71 @@ not include the fixture. Integration gates are separately documented.
 License: GPL-3.0-only, consistent with the reviewed compositor's license.
 No compositor source or proprietary images are bundled.
 
-Localization is prepared through Toolkit translation hooks and host-supplied
-localized date/time labels; lawn-auth translations are not shipped or qualified yet.
+## Localization
+
+Auth uses Toolkit's existing language selection and the separate GNU gettext
+domain `lawn-auth`, without changing Toolkit's own translations or the
+application-wide default domain. The Russian catalog contains all Auth-owned
+visible and accessibility messages; English source strings are the fallback
+for unsupported languages or missing translations. Account/session names,
+keyboard labels and date/time labels are host display data, not translation
+keys.
+
+Compile and stage the catalog with GNU gettext tools (`msgfmt`):
+
+```sh
+DESTDIR=/path/to/staging PREFIX=/usr scripts/install-translations.sh
+```
+
+This installs `share/locale/ru/LC_MESSAGES/lawn-auth.mo` under the selected
+prefix. A future presentation host calls `lawn_auth::localization::init(cx)`
+before mounting AuthView (or `init_at(cx, trusted_catalog_root)` for staged
+installations). It preserves an existing Toolkit ApplicationLanguage state;
+the host can apply approved language changes through Toolkit's
+`ApplicationLanguage::apply_in`. No new translation daemon, private locale
+store, system configuration write or authentication transport is introduced.
+
+Run the isolated localization/UI fixture against the installed catalog:
+
+```sh
+LAWN_AUTH_LOCALE_ROOT=/path/to/staging/usr/share/locale \
+LAWN_AUTH_CAPTURE_DIR=/tmp/lawn-auth-localized \
+  cargo test --locked --features visual-capture --lib \
+  localization::tests::catalog_and_live_ui -- --ignored --exact --nocapture
+```
+
+It verifies every Auth message through Toolkit, including English fallback,
+and captures the view after a live locale change. As with the other renderer
+fixtures, it does not contact a real authentication service.
+
+## Presentation options
+
+- **Live clock:** the host may opt into the local, minute-resolution clock
+  with Toolkit's ICU regional formatter, or keep supplied labels. It wakes
+  only while Clock is visible, with one cancelable minute-boundary timer.
+  See [live clock behavior and verification](docs/live-clock.md).
+- **Motion:** the host may select `MotionPreference::Full`, for a bounded
+  incoming-stage animation using Toolkit's Animation. The default is reduced
+  motion, and GPUI's reduced-motion setting cancels any active animation.
+  No old stage is retained, no frame is requested at rest, and urgent
+  display states cancel the transition. The compositor still owns wallpaper,
+  secure output presentation, and desktop transitions.
+- **Avatars:** the host can supply predecoded Toolkit RasterImages for the
+  current row and Login choices; no files, URLs or decoders are involved.
+  Payload limits are 256×256 for the primary image and 128×128 for picker
+  rows (not total CPU/GPU memory). The view clears images on snapshot change,
+  and the owner can explicitly invalidate an unchanged display snapshot.
+- **Navigation:** Toolkit buttons support pointer and Tab/Shift-Tab;
+  Up/Down/Home/End focus a choice, and Enter/Space activate it. A choice
+  changes only when the host supplies a new snapshot. The bounded list uses
+  its actual Toolkit scroll geometry to reveal keyboard focus, including
+  on small screens. Multiple view instances share the Toolkit theme, not
+  account/session selection or display state.
+
+For isolated renderer verification with the same environment as above,
+run the explicit ignored tests `motion_visual::incoming_stage_motion`,
+`visual::picker_keyboard_scroll`, `visual::surface_independence_ui`,
+`visual::avatar_ui`, `view::clock_view_tests::live_clock_capture`,
+and `visual::capture_ui` (one invocation each). The normal feature suite
+checks the GPUI accessibility tree and the clock's task lifecycle, too.
+No physical multi-output, greeter/PAM, or compositor recovery claim is made.

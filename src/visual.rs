@@ -13,8 +13,8 @@ use gpui::{
 use lawn_toolkit::ui::{base_theme::tokens, theme::Theme};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
-struct Fixture {
-    view: Entity<AuthView>,
+pub(crate) struct Fixture {
+    pub(crate) view: Entity<AuthView>,
 }
 
 impl Render for Fixture {
@@ -212,7 +212,7 @@ fn capture_ui() {
             gpui_platform::current_headless_renderer,
         );
         app.update(|cx| {
-            lawn_toolkit::ui::init(cx);
+            crate::localization::init(cx);
             Theme::set_current(theme.clone(), cx);
         });
         let fixture_view = Rc::new(RefCell::new(None::<Entity<AuthView>>));
@@ -411,7 +411,7 @@ fn navigation_ui() {
             gpui_platform::current_headless_renderer,
         );
         app.update(|cx| {
-            lawn_toolkit::ui::init(cx);
+            crate::localization::init(cx);
             let mut theme = Theme::dark();
             theme.font_family = "Noto Sans".into();
             Theme::set_current(theme, cx);
@@ -603,8 +603,8 @@ fn navigation_ui() {
             key(&mut app, "tab");
             key(&mut app, "enter");
             apply(&mut app, &mut snapshot, Navigation::Open(Picker::Accounts));
-            key(&mut app, "tab");
-            key(&mut app, "tab");
+            key(&mut app, "home");
+            key(&mut app, "down");
             key(&mut app, "enter");
             apply(
                 &mut app,
@@ -642,4 +642,384 @@ fn navigation_ui() {
             .save(root.join(format!("navigation-{mode:?}-clock.png")))
             .unwrap();
     }
+}
+
+/// Focus reaches offscreen choices through actual Toolkit scroll geometry.
+/// No choice is made until the focused button is activated.
+#[test]
+#[ignore = "requires native GPUI headless renderer and Vulkan adapter"]
+fn picker_keyboard_scroll() {
+    use crate::{model::Navigation, view::NavigationRequest};
+    use gpui::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
+    let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    app.update(|cx| {
+        crate::localization::init(cx);
+        let mut theme = Theme::dark();
+        theme.font_family = "Noto Sans".into();
+        Theme::set_current(theme, cx);
+    });
+    let mut state = sample(Mode::Login, DisplayPhase::Prompt);
+    state.picker = Some(Picker::Accounts);
+    state.accounts = ChoiceList::new(
+        (0..12)
+            .map(|i| {
+                if i == 3 {
+                    String::new()
+                } else {
+                    format!("Example Account {i} with a very long display name")
+                }
+            })
+            .collect(),
+        Some(0),
+    );
+    let captured = Rc::new(RefCell::new(None::<Entity<AuthView>>));
+    let slot = captured.clone();
+    let handle = app
+        .open_window(size(px(320.), px(270.)), move |w, cx| {
+            let view = cx.new(|cx| AuthView::new(state, w, cx).with_navigation(w, cx));
+            slot.replace(Some(view.clone()));
+            let fixture = cx.new(|_| Fixture { view });
+            cx.new(|cx| lawn_toolkit::components::Root::new(fixture, w, cx))
+        })
+        .unwrap();
+    app.simulate_window_scale_factor_change(handle.into(), 1.);
+    let view = captured.borrow().as_ref().unwrap().clone();
+    let requests = Rc::new(RefCell::new(Vec::<NavigationRequest>::new()));
+    let incoming = requests.clone();
+    let _sub = app.update(|cx| cx.subscribe(&view, move |_, e, _| incoming.borrow_mut().push(*e)));
+    let draw = |app: &mut HeadlessAppContext| {
+        for _ in 0..3 {
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+        }
+    };
+    let key = |app: &mut HeadlessAppContext, key: &'static str| {
+        app.update_window(handle.into(), |_, w, cx| {
+            let keystroke = Keystroke::parse(key).unwrap();
+            w.dispatch_event(
+                KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+        })
+        .unwrap();
+        draw(app);
+    };
+    draw(&mut app);
+    let top = app.capture_screenshot(handle.into()).unwrap();
+    key(&mut app, "end");
+    let bottom = app.capture_screenshot(handle.into()).unwrap();
+    assert_ne!(top.as_raw(), bottom.as_raw(), "focus reveals bottom row");
+    assert!(
+        requests.borrow().is_empty(),
+        "focus movement isn't selection"
+    );
+    bottom.save(root.join("picker-keyboard-end.png")).unwrap();
+    key(&mut app, "home");
+    let returned = app.capture_screenshot(handle.into()).unwrap();
+    assert_ne!(
+        bottom.as_raw(),
+        returned.as_raw(),
+        "Home returns to first row"
+    );
+    assert!(requests.borrow().is_empty());
+    key(&mut app, "end");
+    let end_offset = app.read_entity(&view, |v, _| v.fixture_scroll_position());
+    key(&mut app, "tab");
+    let back_offset = app.read_entity(&view, |v, _| v.fixture_scroll_position());
+    assert!(
+        back_offset > end_offset,
+        "Tab must scroll to the Back button, end={end_offset}, back={back_offset}"
+    );
+    let back = app.capture_screenshot(handle.into()).unwrap();
+    assert_ne!(
+        bottom.as_raw(),
+        back.as_raw(),
+        "Tab reveals Back below the final row"
+    );
+    back.save(root.join("picker-keyboard-back.png")).unwrap();
+    key(&mut app, "shift-tab");
+    key(&mut app, "enter");
+    assert_eq!(
+        requests
+            .borrow()
+            .as_slice()
+            .iter()
+            .map(|r| r.action)
+            .collect::<Vec<_>>(),
+        vec![Navigation::Choose {
+            picker: Picker::Accounts,
+            index: 11
+        }]
+    );
+}
+
+/// Separate UI surfaces share the Toolkit theme but not display state. This
+/// is a multi-window fixture, not a physical multi-output compositor test.
+#[test]
+#[ignore = "requires native GPUI headless renderer and Vulkan adapter"]
+fn surface_independence_ui() {
+    let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    app.update(|cx| {
+        crate::localization::init(cx);
+        let mut theme = Theme::light();
+        theme.font_family = "Noto Sans".into();
+        theme.font_point_size = 15.;
+        Theme::set_current(theme, cx);
+    });
+    let mut windows = Vec::new();
+    for (name, mode, width, height, scale) in [
+        ("portrait", Mode::Login, 240., 560., 1.),
+        ("short", Mode::Lock, 1280., 250., 1.),
+        ("hidpi", Mode::Lock, 680., 510., 1.5),
+    ] {
+        let slot = Rc::new(RefCell::new(None::<Entity<AuthView>>));
+        let captured = slot.clone();
+        let handle = app
+            .open_window(size(px(width), px(height)), move |w, cx| {
+                let mut state = sample(mode, DisplayPhase::Prompt);
+                if mode == Mode::Login {
+                    state.display_name =
+                        "Alexandria Example with an exceptionally long display name".into();
+                    state.sessions = ChoiceList::new(
+                        vec![
+                            "A very long example desktop session name for the compact display"
+                                .into(),
+                        ],
+                        Some(0),
+                    );
+                } else {
+                    state.screen = Screen::Clock;
+                    state.time = "11:56 PM".into();
+                    state.date =
+                        "Thursday, 31 December 2026 — this date label is deliberately long".into();
+                }
+                let view = cx.new(|cx| AuthView::new(state, w, cx));
+                captured.replace(Some(view.clone()));
+                cx.new(|_| Fixture { view })
+            })
+            .unwrap();
+        app.simulate_window_scale_factor_change(handle.into(), scale);
+        windows.push((
+            name,
+            handle,
+            slot.borrow().as_ref().unwrap().clone(),
+            (width * scale) as u32,
+            (height * scale) as u32,
+        ));
+    }
+    for (_, handle, _, _, _) in &windows {
+        for _ in 0..3 {
+            app.update_window((*handle).into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+        }
+    }
+    let frames: Vec<_> = windows
+        .iter()
+        .map(|(name, handle, _, width, height)| {
+            let frame = app.capture_screenshot((*handle).into()).unwrap();
+            assert_eq!(frame.dimensions(), (*width, *height));
+            frame
+                .save(root.join(format!("surface-{name}.png")))
+                .unwrap();
+            frame
+        })
+        .collect();
+    let (_, changed, view, _, _) = &windows[1];
+    app.update(|cx| {
+        assert!(view.update(cx, |v, cx| {
+            v.update_presentation(sample(Mode::Lock, DisplayPhase::Declined), cx)
+        }))
+    });
+    for _ in 0..3 {
+        app.update_window((*changed).into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        app.run_until_parked();
+    }
+    for (i, (name, handle, _, _, _)) in windows.iter().enumerate() {
+        let frame = app.capture_screenshot((*handle).into()).unwrap();
+        if i == 1 {
+            assert_ne!(frame.as_raw(), frames[i].as_raw());
+            frame
+                .save(root.join(format!("surface-{name}-updated.png")))
+                .unwrap();
+        } else {
+            assert_eq!(
+                frame.as_raw(),
+                frames[i].as_raw(),
+                "other surface must remain unchanged"
+            );
+        }
+    }
+}
+
+/// Inspect the actual GPUI accessibility tree: passive placeholder does
+/// not expose an editor, and the ambient stage does not expose account names.
+#[gpui::test]
+fn presentation_accessibility_tree(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| crate::localization::init(cx));
+    let mut state = sample(Mode::Login, DisplayPhase::Prompt);
+    state.screen = Screen::Clock;
+    let (view, cx) =
+        cx.add_window_view(move |w, cx| AuthView::new(state, w, cx).with_navigation(w, cx));
+    cx.simulate_accessibility_activation();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let tree = cx
+        .update(|w, _| w.debug_a11y_tree_json())
+        .expect("accessibility connected");
+    assert!(tree.contains("Press any key or click to continue"));
+    assert!(tree.contains("15:56"));
+    assert!(!tree.contains("Alex Doe"));
+    assert!(!tree.contains("TextInput"));
+
+    cx.update(|_, cx| {
+        assert!(view.update(cx, |v, cx| {
+            v.update_presentation(sample(Mode::Login, DisplayPhase::Prompt), cx)
+        }))
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let tree = cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(tree.contains("Password input unavailable"));
+    assert!(!tree.contains("TextInput"));
+    let mut picker = sample(Mode::Login, DisplayPhase::Prompt);
+    picker.picker = Some(Picker::Accounts);
+    cx.update(|_, cx| assert!(view.update(cx, |v, cx| v.update_presentation(picker, cx))));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let tree = cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(tree.contains("Choose a user"));
+    assert!(tree.contains("Alex Doe"));
+    assert!(tree.contains("Sam Rivera"));
+    assert!(tree.contains("Selected"));
+    assert!(!tree.contains("RadioButton"));
+    assert!(!tree.contains("Password input unavailable"));
+}
+
+/// Actual Toolkit image paint with bounded, revision-scoped predecoded test
+/// images. No files, IDs, image loaders or real account metadata are accessed.
+#[test]
+#[ignore = "requires native GPUI headless renderer and Vulkan adapter"]
+fn avatar_ui() {
+    use lawn_toolkit::ui::raster_image::RasterImage;
+    let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut app = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    app.update(|cx| {
+        crate::localization::init(cx);
+        Theme::set_current(Theme::light(), cx);
+    });
+    let slot = Rc::new(RefCell::new(None::<Entity<AuthView>>));
+    let captured = slot.clone();
+    let handle = app
+        .open_window(size(px(880.), px(620.)), move |w, cx| {
+            let view = cx.new(|cx| AuthView::new(sample(Mode::Login, DisplayPhase::Prompt), w, cx));
+            captured.replace(Some(view.clone()));
+            cx.new(|_| Fixture { view })
+        })
+        .unwrap();
+    app.simulate_window_scale_factor_change(handle.into(), 1.);
+    let view = slot.borrow().as_ref().unwrap().clone();
+    let draw = |app: &mut HeadlessAppContext| {
+        for _ in 0..3 {
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+        }
+    };
+    draw(&mut app);
+    let fallback = app.capture_screenshot(handle.into()).unwrap();
+    let avatar = RasterImage::new(32, 32, vec![0xff365eac; 32 * 32], false);
+    let oversized = RasterImage::new(257, 257, vec![0xff496e22; 257 * 257], false);
+    app.update(|cx| {
+        view.update(cx, |v, cx| {
+            let revision = v.revision();
+            assert!(!v.set_avatars(revision.wrapping_sub(1), Some(avatar.clone()), [], cx));
+            assert!(v.set_avatars(revision, Some(oversized), [], cx));
+        })
+    });
+    draw(&mut app);
+    assert_eq!(
+        fallback.as_raw(),
+        app.capture_screenshot(handle.into()).unwrap().as_raw()
+    );
+    app.update(|cx| {
+        view.update(cx, |v, cx| {
+            assert!(v.set_avatars(v.revision(), Some(avatar.clone()), [], cx));
+        })
+    });
+    draw(&mut app);
+    let painted = app.capture_screenshot(handle.into()).unwrap();
+    assert_ne!(fallback.as_raw(), painted.as_raw());
+    painted.save(root.join("avatar-predecoded.png")).unwrap();
+    app.update(|cx| {
+        view.update(cx, |v, cx| {
+            let old = v.revision();
+            let snapshot = v.presentation().clone();
+            v.invalidate_snapshot(cx);
+            assert_eq!(v.presentation(), &snapshot);
+            assert!(!v.set_avatars(old, Some(avatar.clone()), [], cx));
+        })
+    });
+    draw(&mut app);
+    assert_eq!(
+        fallback.as_raw(),
+        app.capture_screenshot(handle.into()).unwrap().as_raw()
+    );
+    let mut picker = sample(Mode::Login, DisplayPhase::Prompt);
+    picker.picker = Some(Picker::Accounts);
+    app.update(|cx| {
+        view.update(cx, |v, cx| {
+            let old = v.revision();
+            assert!(v.update_presentation(picker, cx));
+            assert!(!v.set_avatars(old, Some(avatar.clone()), [(0, avatar.clone())], cx));
+            assert!(v.set_avatars(v.revision(), None, [(0, avatar.clone())], cx));
+        })
+    });
+    draw(&mut app);
+    app.capture_screenshot(handle.into())
+        .unwrap()
+        .save(root.join("avatar-picker.png"))
+        .unwrap();
+    let mut clock = sample(Mode::Login, DisplayPhase::Prompt);
+    clock.screen = Screen::Clock;
+    app.update(|cx| {
+        view.update(cx, |v, cx| {
+            assert!(v.update_presentation(clock, cx));
+            assert!(!v.set_avatars(
+                v.revision(),
+                Some(avatar.clone()),
+                [(0, avatar.clone())],
+                cx
+            ));
+            assert!(v.update_presentation(sample(Mode::Login, DisplayPhase::Prompt), cx));
+        })
+    });
+    draw(&mut app);
+    assert_eq!(
+        fallback.as_raw(),
+        app.capture_screenshot(handle.into()).unwrap().as_raw(),
+        "no old image retained after Clock"
+    );
 }

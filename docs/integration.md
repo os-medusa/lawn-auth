@@ -126,3 +126,15 @@ independently with the isolated UI.
 The app-local navigation event and display revision used in UI tests are not
 an approved wire format, lease, or security token. There is no external
 publisher, listener, or transport, and the host may reject any request.
+
+Tracked upstream: [lawn-compositor #8](https://github.com/os-medusa/lawn-compositor/issues/8), with individual requirements and acceptance scenarios for
+[lifecycle/restart #9](https://github.com/os-medusa/lawn-compositor/issues/9),
+[output/input #10](https://github.com/os-medusa/lawn-compositor/issues/10),
+[snapshots #11](https://github.com/os-medusa/lawn-compositor/issues/11),
+[credential conversation #12](https://github.com/os-medusa/lawn-compositor/issues/12),
+and [shared background/Appearance #13](https://github.com/os-medusa/lawn-compositor/issues/13).
+The external role/transport is still unimplemented. An Auth host can invalidate
+the local snapshot revision explicitly when its underlying identity or
+conversation changes without changing any visible labels. This is not a
+transport authorization token; authoritative generation validation is still
+required on the host.

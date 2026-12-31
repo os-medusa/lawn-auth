@@ -23,4 +23,4 @@ visual-capture = ["ui", "gpui/test-support", "dep:gpui_platform", "gpui_platform
 [dependencies]
 gpui = { package = "gpui-fast", version = "=0.1.24", default-features = false, optional = true }
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", default-features = false, optional = true }
-lawn-toolkit = { git = "https://github.com/os-medusa/lawn-toolkit", branch = "main", default-features = false, features = ["gpui-fast"], optional = true }
+lawn-toolkit = { git = "https://github.com/os-medusa/lawn-toolkit", branch = "main", default-features = false, features = ["gpui-fast", "native-locale"], optional = true }
