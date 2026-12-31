@@ -6,14 +6,15 @@
 
 use crate::model::{DisplayPhase, Layout, Mode, Picker, Presentation, Screen};
 use gpui::{
-    AppContext, Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px,
+    AppContext, Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
 };
 use lawn_toolkit::{
     base::i18n::tr,
     ui::{
         avatar::avatar,
         base_theme::tokens,
-        controls::{button_with_state, radio},
+        controls::button_with_state,
+        header_glyph::embedded_glyph,
         input::{FieldFrame, InputMode, InputState},
         scroll_view::ScrollView,
     },
@@ -167,26 +168,102 @@ impl Render for AuthView {
                 Picker::Accounts => (tr("Choose a user"), &self.presentation.accounts),
                 Picker::Sessions => (tr("Choose a session"), &self.presentation.sessions),
             };
-            let mut list = div().w_full().flex().flex_col().gap(spacing.xs);
+            // The picker is a passive list of host-supplied choices, not a
+            // group of form controls. Use Toolkit avatars and its check glyph;
+            // no independent palette, icons, event handlers or selection state.
+            let avatar_size = (typography.md.size * 2.6).max(px(32.));
+            let row_height = if picker == Picker::Accounts {
+                avatar_size.max(typography.md.line_height)
+            } else {
+                typography.md.line_height.max(typography.lg.size)
+            } + spacing.sm * 2.;
+            let mut list = div()
+                .id("auth-picker-list")
+                .role(gpui::Role::ListBox)
+                .aria_label(title.clone())
+                .aria_disabled(true)
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(spacing.xs);
+            let mut visible_count: usize = 0;
             for (index, label) in choices.labels().iter().enumerate() {
                 if label.trim().is_empty() {
                     continue;
                 }
+                visible_count += 1;
                 let selected = choices.selected() == Some(index);
-                let row = div()
+                let mut row = div()
+                    .id(gpui::SharedString::from(format!(
+                        "auth-picker-row-{picker:?}-{index}"
+                    )))
+                    .role(gpui::Role::ListBoxOption)
+                    .aria_label(label.clone())
+                    .aria_selected(selected)
+                    .aria_disabled(true)
                     .w_full()
-                    .min_h(px(38.))
-                    .p(spacing.xs)
+                    .min_h(row_height)
+                    .flex()
+                    .items_center()
+                    .gap(spacing.md)
+                    .p(spacing.sm)
                     .rounded(radius.md)
-                    .when(selected, |el| el.bg(colors.accent))
-                    .child(radio(
-                        gpui::SharedString::from(format!("auth-picker-{picker:?}-{index}")),
+                    .when(selected, |el| {
+                        el.bg(colors.accent).text_color(colors.accent_foreground)
+                    });
+                if picker == Picker::Accounts {
+                    // Initials are a decorative fallback for visible names,
+                    // never an account identifier (duplicate names stay distinct).
+                    let initials: String = label
+                        .split_whitespace()
+                        .filter_map(|word| word.chars().next())
+                        .take(2)
+                        .flat_map(char::to_uppercase)
+                        .take(4)
+                        .collect();
+                    row = row.child(avatar(
+                        gpui::SharedString::from(format!("auth-picker-avatar-{index}")),
                         label.clone(),
-                        selected,
-                        true,
+                        initials,
+                        f32::from(avatar_size),
+                        None,
+                        window,
                         cx,
                     ));
-                list = list.child(row);
+                }
+                list = list.child(
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(selected, |el| el.font_weight(FontWeight::SEMIBOLD))
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .size(typography.lg.size)
+                            .flex_none()
+                            .when(selected, |el| {
+                                el.when_some(
+                                    embedded_glyph(
+                                        "check",
+                                        f64::from(f32::from(typography.lg.size)),
+                                    ),
+                                    |el, glyph| {
+                                        el.child(
+                                            svg()
+                                                .data(glyph)
+                                                .size_full()
+                                                .text_color(colors.primary),
+                                        )
+                                    },
+                                )
+                            }),
+                    ),
+                );
             }
             let panel = div()
                 .w(px(layout.panel_width))
@@ -219,7 +296,15 @@ impl Render for AuthView {
                 .font_family(typography.sans)
                 .text_size(typography.md.size)
                 .child(panel);
-            return if layout.scroll || choices.labels().len() > 6 {
+            // Also account for avatar row height and larger text instead of
+            // assuming that six choices always fit on every surface.
+            let list_height = row_height * visible_count as f32
+                + spacing.xs * visible_count.saturating_sub(1) as f32;
+            let chrome_height = typography.xl.line_height * 1.2
+                + typography.md.line_height * 2.
+                + spacing.lg * 5.
+                + spacing.xxl * 2.;
+            return if layout.scroll || list_height + chrome_height > viewport.height {
                 div()
                     .size_full()
                     .child(self.scroll.element("auth-picker-scroll", body))

@@ -92,6 +92,15 @@ fn capture_ui() {
             1.,
         ),
         (
+            "login-account-picker-tiny",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            true,
+            320.,
+            270.,
+            1.,
+        ),
+        (
             "login-empty-sessions",
             Mode::Login,
             DisplayPhase::Prompt,
@@ -227,6 +236,17 @@ fn capture_ui() {
                         match name {
                             "login-session-picker" => state.picker = Some(Picker::Sessions),
                             "login-account-picker" => state.picker = Some(Picker::Accounts),
+                            "login-account-picker-tiny" => {
+                                state.picker = Some(Picker::Accounts);
+                                state.accounts = ChoiceList::new(
+                                    (0..12)
+                                        .map(|i| {
+                                            format!("Example Account {i} with a long display name")
+                                        })
+                                        .collect(),
+                                    Some(11),
+                                );
+                            }
                             "login-empty-sessions" => state.sessions = ChoiceList::default(),
                             _ => {}
                         }
@@ -292,6 +312,26 @@ fn capture_ui() {
                 selection.display_name = "Sam Rivera".into();
                 selection.initials = "SR".into();
             }
+            selection.picker = Some(if name == "login-session-picker" {
+                Picker::Sessions
+            } else {
+                Picker::Accounts
+            });
+            app.update(|cx| {
+                assert!(view.update(cx, |view, cx| {
+                    view.update_presentation(selection.clone(), cx)
+                }))
+            });
+            app.run_until_parked();
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+            let new_picker = app.capture_screenshot(handle.into()).unwrap();
+            assert_ne!(new_picker.as_raw(), rgba.as_raw());
+            new_picker
+                .save(root.join(format!("{name}-selection-moved.png")))
+                .unwrap();
+            selection.picker = None;
             // Only a simulated trusted display snapshot; no real selection,
             // shell command, or authentication request is executed.
             app.update(|cx| {
@@ -327,7 +367,7 @@ fn capture_ui() {
             );
             returned.save(root.join("lock-clock-return.png")).unwrap();
         }
-        if name == "lock-tiny" {
+        if matches!(name, "lock-tiny" | "login-account-picker-tiny") {
             let view = fixture_view.borrow().as_ref().unwrap().clone();
             let offset =
                 app.update(|cx| view.update(cx, |view, cx| view.fixture_scroll_to_end(cx)));
@@ -344,7 +384,9 @@ fn capture_ui() {
                 rgba.as_raw(),
                 "scroll changes visible content"
             );
-            scrolled.save(root.join("lock-tiny-scrolled.png")).unwrap();
+            scrolled
+                .save(root.join(format!("{name}-scrolled.png")))
+                .unwrap();
         }
     }
 }

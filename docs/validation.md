@@ -116,3 +116,37 @@ d1dbe98b07c431833991d6b7ccfca189aa241488dd90b6b7692775ad43d59328  login-account-
 db5467a107ff7cabd95808ba3175147f6b68c019d54c0bf7244f5debec625cf3  login-session-picker.png
 ea0adeac1dcef955d3e3510724cafbaaab18c6247ff46d8a270588b9192e705e  login-empty-sessions.png
 ```
+
+## Login choice list styling — 2026-12-31
+
+The initial radio controls were replaced by passive list rows using the exact
+same Toolkit revision and semantic tokens. User rows reuse Toolkit Avatar
+with decorative initials; session rows are compact text. The current row uses
+the Toolkit accent surface and its bundled check SVG. Selection is reported
+through disabled ListBox/ListBoxOption accessibility semantics; the test
+presentation does not register selection callbacks or create any capability.
+Choice indexes, label bounds, and the secure-host integration boundary are
+unchanged. No new dependencies, assets or theme definitions were introduced.
+
+- Formatting, locked model/entrypoint tests (11 passed), UI all-targets check,
+  and visual-capture feature tests (11 passed, 1 ignored fixture): passed.
+- Explicit headless Vulkan capture: 14 windows, 23 images, including changing
+  the highlighted row before closing a picker and a 320×270 surface with
+  twelve long user labels. Actual scrolling reaches the final selected row
+  with a positive offset; text is elided and the back control is reachable.
+- Independent read-only review found no material defects, verified Toolkit
+  sources and no authorization/transport change.
+- Authentication, session launch, and actual secure presentation remain
+  unimplemented; the external compositor contract still awaits agreement.
+
+Updated picker capture hashes:
+```text
+edfe43723b2b6520e862e036a716764612dd03af8248f8d92a5d27b38bcd813c  login-account-picker-selected.png
+617a264c7fd258056a36de0a045cef1c41a99ab93666ba9eaf03c3d5554b59e0  login-account-picker-selection-moved.png
+7b499350aae7472ff476f4ef5d397ea2ddfa9b4b3e74823f443e578de6fa1d0b  login-account-picker-tiny-scrolled.png
+87a47140bee4b446d83034f572fc4757a5ed4707df1a031b754c8c0eb8567911  login-account-picker-tiny.png
+8e7d749261d4b7cc26bc765734b1583152793fa22c5b0c49bd3d009ade3c1ef7  login-account-picker.png
+19560ccf059a37205c5e852effbf0b59e5e5ba8d2a3bf35d4da1fead07061c96  login-session-picker-selected.png
+0e9786320b6cbeac2b617966d665429c65eae3533c3900c6f7b66a8536756f75  login-session-picker-selection-moved.png
+11a9849d41dc970cf9875660d45f263834c2222776805dcd64114b1058b374cf  login-session-picker.png
+```
