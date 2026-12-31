@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Test-only offscreen fixture. No normal/auth window, no D-Bus, no PAM,
+//! no greetd connection and no interactive credentials.
+
+use crate::{
+    model::{DisplayPhase, Mode, Presentation},
+    view::AuthView,
+};
+use gpui::{
+    AppContext, Context, Entity, HeadlessAppContext, IntoElement, Render, Window, div, prelude::*,
+    px, size,
+};
+use lawn_toolkit::ui::{base_theme::tokens, theme::Theme};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+
+struct Fixture {
+    view: Entity<AuthView>,
+}
+
+impl Render for Fixture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.colors.background)
+            .child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .p(t.spacing.sm)
+                    .text_center()
+                    .bg(t.colors.secondary)
+                    .text_color(t.colors.secondary_foreground)
+                    .text_size(t.typography.sm.size)
+                    .child("ISOLATED UI FIXTURE · NO AUTHENTICATION"),
+            )
+            .child(div().flex_1().min_h(px(0.)).child(self.view.clone()))
+    }
+}
+
+fn sample(mode: Mode, phase: DisplayPhase) -> Presentation {
+    Presentation {
+        mode,
+        phase,
+        display_name: "Alex Doe".into(),
+        initials: "AD".into(),
+        date: "Thursday, December 31".into(),
+        time: "15:56".into(),
+        session_label: Some("Lawn (Wayland)".into()),
+        keyboard_label: Some("US".into()),
+    }
+}
+
+#[test]
+#[ignore = "requires native GPUI headless renderer and Vulkan adapter"]
+fn capture_ui() {
+    let root = PathBuf::from(std::env::var_os("LAWN_AUTH_CAPTURE_DIR").expect("capture directory"));
+    std::fs::create_dir_all(&root).unwrap();
+    let cases = [
+        (
+            "lock-tiny",
+            Mode::Lock,
+            DisplayPhase::Prompt,
+            true,
+            320.,
+            220.,
+            1.,
+        ),
+        (
+            "lock-short",
+            Mode::Lock,
+            DisplayPhase::Prompt,
+            true,
+            640.,
+            320.,
+            1.,
+        ),
+        (
+            "login-large-text",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            false,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "login-light",
+            Mode::Login,
+            DisplayPhase::Prompt,
+            false,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "lock-dark",
+            Mode::Lock,
+            DisplayPhase::Prompt,
+            true,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "login-compact",
+            Mode::Login,
+            DisplayPhase::Declined,
+            false,
+            420.,
+            540.,
+            1.,
+        ),
+        (
+            "lock-verifying",
+            Mode::Lock,
+            DisplayPhase::Verifying,
+            true,
+            880.,
+            620.,
+            1.5,
+        ),
+        (
+            "login-waiting",
+            Mode::Login,
+            DisplayPhase::Waiting,
+            false,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "lock-disconnected",
+            Mode::Lock,
+            DisplayPhase::Disconnected,
+            true,
+            880.,
+            620.,
+            1.,
+        ),
+        (
+            "login-handoff-pending",
+            Mode::Login,
+            DisplayPhase::HandoffPending,
+            true,
+            1280.,
+            720.,
+            1.,
+        ),
+    ];
+    for (name, mode, phase, dark, width, height, scale) in cases {
+        let mut theme = if dark { Theme::dark() } else { Theme::light() };
+        theme.font_family = "Noto Sans".into();
+        if name == "login-large-text" {
+            theme.font_point_size = 15.;
+        }
+        let mut app = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        app.update(|cx| {
+            lawn_toolkit::ui::init(cx);
+            Theme::set_current(theme.clone(), cx);
+        });
+        let fixture_view = Rc::new(RefCell::new(None::<Entity<AuthView>>));
+        let captured_view = fixture_view.clone();
+        let handle = app
+            .open_window(size(px(width), px(height)), move |w, cx| {
+                let view = cx.new(|cx| AuthView::new(sample(mode, DisplayPhase::Waiting), w, cx));
+                view.update(cx, |view, cx| {
+                    let other = if mode == Mode::Login {
+                        Mode::Lock
+                    } else {
+                        Mode::Login
+                    };
+                    assert!(!view.update_presentation(sample(other, phase), cx));
+                    assert!(view.update_presentation(sample(mode, phase), cx));
+                });
+                captured_view.replace(Some(view.clone()));
+                cx.new(|_| Fixture { view })
+            })
+            .unwrap();
+        app.simulate_window_scale_factor_change(handle.into(), scale);
+        app.run_until_parked();
+        app.update(|cx| Theme::set_current(theme, cx));
+        for _ in 0..3 {
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            app.run_until_parked();
+        }
+        let rgba = app.capture_screenshot(handle.into()).unwrap();
+        assert_eq!(
+            rgba.dimensions(),
+            ((width * scale) as u32, (height * scale) as u32)
+        );
+        let sample = rgba.get_pixel(rgba.width() - 4, rgba.height() - 4);
+        assert_eq!(sample[0] < 100, dark);
+        rgba.save(root.join(format!("{name}.png"))).unwrap();
+        if name == "lock-tiny" {
+            let view = fixture_view.borrow().as_ref().unwrap().clone();
+            let offset =
+                app.update(|cx| view.update(cx, |view, cx| view.fixture_scroll_to_end(cx)));
+            assert!(
+                offset > 0.,
+                "tiny surface must scroll to remaining controls"
+            );
+            app.run_until_parked();
+            app.update_window(handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            let scrolled = app.capture_screenshot(handle.into()).unwrap();
+            assert_ne!(
+                scrolled.as_raw(),
+                rgba.as_raw(),
+                "scroll changes visible content"
+            );
+            scrolled.save(root.join("lock-tiny-scrolled.png")).unwrap();
+        }
+    }
+}

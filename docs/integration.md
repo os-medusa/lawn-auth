@@ -1,0 +1,82 @@
+# Source review and integration boundary
+
+Reviewed source: `os-medusa/lawn-compositor`,
+`965ec96cc9278b8afa682c6fb22920541713675d`,
+tree `b9f9157934427aa5cca79b7ea1b384f7ab46cfd1`.
+The review is read-only. No compositor code, session configuration, or
+system policy has been changed. No actual authentication was attempted.
+
+## What exists
+
+| Source | Responsibility | Decision |
+| --- | --- | --- |
+| `src/auth/auth_view.rs`, `auth_view/grid.rs`, `auth_view/password_field.rs` | Presentation snapshots, clock, account grid and field policy | UI behavior reference only |
+| `src/auth/auth_ui.rs`, `auth_status.rs` | Output selection and status placement | Output placement remains host-owned; UI responds to logical surface size |
+| `src/auth/login_accounts.rs`, `login_sessions.rs` | Account/session metadata | Host provides bounded metadata; no greeter home-directory crawl |
+| `src/auth/auth_controller.rs`, `auth_backend.rs`, `greetd_backend.rs`, `pam_backend.rs`, `secret.rs` | Backend, conversation, secret lifecycle | Remain with existing authority; do not copy PAM or greetd implementation |
+| `src/auth/runtime.rs::attach_login/attach_lock` | Native scene, trusted input and backend ownership | No external view can take the trusted role on this baseline |
+| `src/session/session_controller.rs` / `session_state.rs` | Secure presentation and session state | Only the compositor owns transitions; UI never reports authentication success |
+| `src/session/secure_container.rs` | Secure shield, output wallpaper, animation | Retain one compositor-owned background; no duplicate GPU wallpaper reader |
+| `src/core/session_runtime.rs::attach_native_auth`, `listen_and_start` path | Startup, native auth | Login deliberately stops before listening for ordinary app clients (around lines 521–529) |
+
+A second live greetd client would compete with the native greeter. Lock has
+no reviewed externally usable auth presentation role. Ordinary Wayland
+windows, layer surfaces, ScreenSaver requests, and test fixtures do not
+provide that role. There is no verified path for external UI on this commit.
+
+The baseline pins GPUI Fast 0.1.24 and Toolkit revision
+`6e6d8d84eb244cd2f2b67abc627f556a378a10b1`. Lawn Auth uses the established
+Toolkit main workflow; the current exact pin `85f7dcd1fc710a57471da3f6140fc446ff237be4`
+is tested for isolated GPUI rendering. This is not a claim of binary/protocol
+compatibility with the compositor's embedded UI.
+
+## Future external contract (proposal, requires separate approval)
+
+1. Compositor supervises exactly one authenticated presentation instance in
+   each appropriate environment; Login remains isolated from a user session.
+2. Host supplies an approved, lifetime-bound presentation surface and
+   logical output configuration, routes only appropriate input, and controls
+   what becomes visible. Multi-output hotplug, scaling, and resize remain
+   host-owned. The existing native secure path remains the fallback.
+3. Existing authority supplies prompt and display state; the external view
+   provides only interaction requests specific to that conversation. Secure
+   credential handling requires an independently reviewed channel and editor;
+   this stage implements neither. No UI success/permission assertion is
+   accepted as an auth verdict.
+4. Host observes readiness, rendering and liveness; disconnect or loss of
+   presentation never changes the blocked state. Cancel/retire pending work
+   when replacing the UI; a new view reads a fresh presentation state.
+5. Host retains existing scene/background, animation and physical output
+   commitment. A transition or future video wallpaper must not depend on
+   duplicate fullscreen textures in the view.
+6. Login uses the existing greetd ownership and session selection path;
+   the real authority remains responsible for session start. Lock never
+   starts a new session; existing PAM verification and compositor
+   ownership remain authoritative. Fingerprint support is not qualified on this baseline and must be reviewed separately.
+
+The transport mechanism, lifecycle, trusted surface role, secure editor and
+failure semantics need agreement and review before implementing a production
+adapter. This document does not propose weakening an existing gate.
+
+## Acceptance matrix
+
+| Check | Stage 1 | Before enabling production |
+| --- | --- | --- |
+| Shared Login/Lock view, scaled/compact layouts | Headless GPUI fixture | Real dedicated host surface, physical monitors/hotplug |
+| Waiting, prompt, failure, handoff-pending | Display-only model tests | Actual authority-driven transitions, UI can't assert success |
+| No secret collection/logging | Fixture has no active editor | Review credential handling and clear/cancel/disconnect |
+| Crashed/replaced UI | Production modes refuse launch | Keep secure shield and existing native fallback; verify actual restart |
+| Greeter and Lock | Not integrated | Separate isolated VM checks against real greetd/PAM, failure, disconnect and restart |
+| Background and handover | No background loading by view | Validate compositor-owned wallpaper and frame continuity on hardware |
+
+No external repository or live auth environment is modified during this stage.
+
+## greetd reference
+
+The installed greetd protocol manual
+([greetd-ipc(7)](https://manpages.debian.org/trixie/greetd/greetd-ipc.7.en.html))
+defines iterative authentication prompts/results and session creation,
+cancellation, and handoff. The greeter's IPC connection belongs to its
+managed environment; no assumption is made about the number or kind of
+prompts. The existing compositor backend already handles that conversation.
+Stage 1 does not open the socket or implement a second PAM/greetd client.
