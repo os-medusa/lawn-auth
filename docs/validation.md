@@ -416,3 +416,20 @@ bf000d05bfc17e95a916df13d2eebb3b47700c0d5432db03f1c510562c7da291  navigation-log
 94b83434e6645a2b20721abc4b45ee4def6ba7fe424f953674e717cd2b7df516  surface-short-updated.png
 69dff55053c3a1ae258abf9a69f5e2ae36576de521e94dbd876d4813edc260fe  surface-short.png
 ```
+
+## Dependency-resolution policy update (2027-01-01)
+
+The repository no longer tracks `Cargo.lock`. A fresh build resolves the
+manifest locally and can retain its generated lock as an external build
+receipt. Historical lock hashes above describe those earlier exact revisions,
+not the current graph.
+
+For the lockless checkout based on `d406c28`, Cargo 1.100.1 generated a local
+lock (SHA-256
+`71490c51854a0484b2f22813cbdf25ad8a132002ddaf7df87655f66e405b1208`);
+the Toolkit Git dependency resolved to
+`72ff3aef2aeddcdf82417314af0b2746384b4415` on main. The ordinary
+`cargo test --locked` passed 14 tests, and
+`cargo check --locked --features ui --all-targets` passed with ICU4C and
+Fontconfig development files supplied from the Debian sysroot. No VM, Sway,
+hardware or real authentication tests were executed.

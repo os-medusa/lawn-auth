@@ -40,6 +40,7 @@ transport is introduced.
 Validation:
 
 ```sh
+# On a fresh checkout, first run cargo build as in README.
 cargo test --locked --features ui clock::tests
 cargo test --locked --features visual-capture view::clock_view_tests
 

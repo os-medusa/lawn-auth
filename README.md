@@ -51,8 +51,14 @@ renderer or direct privileged configuration access is added here.
 
 ## Build and verify
 
+`Cargo.lock` is generated locally rather than committed. Ordinary `cargo build`
+resolves the dependency graph automatically when needed. Subsequent locked
+validation uses those exact resolved versions. For a distributable build,
+resolve once before the locked release compilation and retain the generated
+lock with the build receipt; do not regenerate it between build and verification.
+
 ```sh
-cargo build --locked
+cargo build
 cargo test --locked
 cargo check --locked --features ui --all-targets
 cargo run --locked -- --help
